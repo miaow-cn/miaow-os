@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 foreach(INDEX RANGE 0 2)
-    list(GET APP_BINARIES ${INDEX} APP_BIN)
+    list(GET APP_ELFS ${INDEX} APP_ELF)
     set_property(SOURCE payloads.S APPEND PROPERTY
-        COMPILE_DEFINITIONS "APP${INDEX}_BIN=\"${APP_BIN}\"")
+        COMPILE_DEFINITIONS "APP${INDEX}_ELF=\"${APP_ELF}\"")
 endforeach()
-set_source_files_properties(payloads.S PROPERTIES OBJECT_DEPENDS "${APP_BINARIES}")
+set_source_files_properties(payloads.S PROPERTIES OBJECT_DEPENDS "${APP_ELFS}")
 
 set(KERNEL_LINKER "${CMAKE_CURRENT_BINARY_DIR}/linker.ld")
 add_custom_command(
@@ -20,7 +20,7 @@ add_custom_command(
 add_custom_target(kernel_linker DEPENDS "${KERNEL_LINKER}")
 set(KERNEL_LINKER "${KERNEL_LINKER}" PARENT_SCOPE)
 
-add_library(kernel_core OBJECT boot.S vectors.S main.c uart.c task.c timer.c payloads.S)
+add_library(kernel_core OBJECT boot.S vectors.S main.c uart.c task.c timer.c elf.c payloads.S)
 target_link_libraries(kernel_core PRIVATE build_options)
 add_dependencies(kernel_core app_images)
 add_executable(kernel $<TARGET_OBJECTS:kernel_core>)

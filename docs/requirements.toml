@@ -39,16 +39,25 @@ acceptance = [
 ]
 
 [[requirements]]
+id = "REQ-TOOL-004"
+title = "Resolve kernel symbols across the MMU switch"
+statement = "The GDB helper shall select the active kernel symbol addresses."
+status = "implemented"
+acceptance = [
+    "With QEMU halted at reset, resolve code and data at physical addresses; at __mmap_switched, switch to linked addresses automatically.",
+]
+
+[[requirements]]
 id = "REQ-BUILD-001"
 title = "Build a freestanding kernel and independent applications"
-statement = "The build shall produce an AArch64 freestanding C23 kernel and three independently linked application ELF/bin pairs packaged into one boot image."
+statement = "The build shall package three independently linked AArch64 application ELFs into the freestanding kernel boot image."
 status = "implemented"
 acceptance = [
     "Compile for Cortex-A710 with -std=c23 and __STDC_VERSION__ >= 202311L; link without a hosted runtime, PIE, or dynamic linking.",
     "Build kernel and applications with general-purpose registers only; no floating-point, SIMD, or SVE context is required.",
     "Normal kernel sources contain no test-only conditional paths or self-test routines; separate test images reuse the same production object files and normal images remain independently bootable.",
-    "Rebuilding an application updates its independent ELF/bin and the packaged boot image.",
-    "Reject writable static storage, COMMON, TLS, runtime initialization sections, and application images larger than 64 KiB.",
+    "Rebuilding an application updates its ELF and the boot image.",
+    "Emit page-separated code, read-only data, and writable data; reject COMMON, TLS, runtime initialization, and mapped images larger than 64 KiB.",
 ]
 
 [[requirements]]
@@ -68,10 +77,11 @@ title = "Load and run three independent EL0 demos"
 statement = "The kernel shall load and run three independent EL0 demos."
 status = "implemented"
 acceptance = [
-    "Each image matches its embedded binary and starts at 0x400000 with a zeroed 16 KiB stack ending at 0x8000000000.",
+    "Load embedded AArch64 ELF64 ET_EXEC segments with their file contents, zero-filled tails, and permissions; start at e_entry with a zeroed 16 KiB stack ending at 0x8000000000.",
     "Each initial context uses EL0t and a 16-byte-aligned stack; saved stack pointers stay within that stack.",
     "The sequence, primes, and checksum demos report their correct results and exit; returning from app_main invokes exit.",
-    "Applications use stack-local state and read-only constants without writable globals.",
+    "Initialized and zero-initialized globals are usable from EL0.",
+    "Reject malformed or unsupported ELFs and roll back failed loads without stopping other demos.",
 ]
 
 [[requirements]]
@@ -106,7 +116,7 @@ statement = "EL0 applications shall request serial logging and termination throu
 status = "implemented"
 acceptance = [
     "Use SVC #0 with x8 as the call number, x0/x1 as arguments, and x0 as the signed result; provide log and exit.",
-    "Log up to 256 bytes from the caller's image or stack and return the payload length, excluding the task prefix.",
+    "Log up to 256 bytes from the caller's mapped user pages and return the payload length, excluding the task prefix.",
     "Zero-length logs return zero; oversized logs return -EINVAL; invalid or crossing ranges return -EFAULT; unknown calls return -ENOSYS.",
     "Exit records the status and never returns; logging preserves the other registers and does not yield.",
 ]
@@ -201,7 +211,7 @@ statement = "The kernel shall map each page with only the access its use require
 status = "implemented"
 acceptance = [
     "Kernel text is EL1 read-only executable and read-only data is EL1 read-only; all other RAM is EL1 read/write; only text is executable, and no RAM mapping in TTBR1 is accessible from EL0.",
-    "Each application image is EL0 read-only executable and its stack is EL0 read/write non-executable; both are non-executable at EL1.",
+    "EL0 code is RX, rodata is R/NX, and data and stack are RW/NX. All are non-executable at EL1.",
     "Text and read-only data are page-aligned; no mapping of text or read-only data is writable, and no mapping in either TTBR is writable and executable at the same exception level.",
     "At EL1, writing text or read-only data, executing read-only data, data, stack, or application pages, and reading an unmapped address raise level 3 permission or translation faults with FAR set to the address.",
     "At EL0, writing application code, executing the application stack, and reading kernel memory raise level 3 permission faults; the kernel stops that task and keeps running the others.",

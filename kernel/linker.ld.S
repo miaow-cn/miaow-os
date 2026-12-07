@@ -19,6 +19,7 @@ SECTIONS
 	. = PAGE_OFFSET + TEXT_OFFSET;
 	_text = .;
 	.text : AT(PHYS_OFFSET + TEXT_OFFSET) { KEEP(*(.text.boot)) *(.text .text.*) } :text
+	__kernel_load_addr = LOADADDR(.text);
 	/* Page permissions change at each segment boundary. */
 	. = ALIGN(PAGE_SIZE);
 	_etext = .;

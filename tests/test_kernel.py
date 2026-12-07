@@ -5,6 +5,7 @@ import os
 import re
 import selectors
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -126,6 +127,14 @@ def debug(image, scenario, *arguments):
 
 
 class KernelTests(unittest.TestCase):
+    @verifies("REQ-TOOL-004")
+    def test_gdb_boot_symbols(self):
+        with tempfile.TemporaryDirectory(prefix="miaow build ") as directory:
+            build(directory)
+            _, observations = debug(Path(directory) / "kernel.bin", "boot_symbols")
+        self.assertIn("Kernel symbols switched to virtual addresses.", observations)
+        self.assertIn("GDB BOOT SYMBOLS OK", observations)
+
     @verifies("REQ-BOOT-001", "REQ-PRINT-001", "REQ-MM-004", "REQ-MM-005", "REQ-LIB-001")
     def test_boot_el1_mmu_off(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -212,8 +221,9 @@ class KernelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             build(directory)
             for index in range(3):
-                for suffix in ("elf", "bin"):
-                    self.assertTrue((Path(directory) / f"apps/{index}.{suffix}").is_file())
+                app = (Path(directory) / f"apps/{index}.elf").read_bytes()
+                self.assertEqual(app[:4], b"\x7fELF")
+                self.assertNotEqual(int.from_bytes(app[24:32], "little"), APP_LOAD_ADDR)
             output = emulate(Path(directory) / "kernel.bin", "ALL APPS DONE\n")
         self.assertNotIn("PANIC", output)
         self.assertNotIn("FAULT", output)
@@ -272,38 +282,67 @@ class KernelTests(unittest.TestCase):
     def test_multi_page_application(self):
         with tempfile.TemporaryDirectory() as directory:
             build(directory, "APP0=tests/fixtures/large_app.c")
-            image_size = len((Path(directory) / "apps/0.bin").read_bytes())
             output = emulate(Path(directory) / "kernel.bin", "ALL APPS DONE\n")
             _, observations = debug(Path(directory) / "kernel.bin", "cache")
-        self.assertGreater(image_size, 8192)
-        self.assertLessEqual(image_size, APP_IMAGE_SIZE)
         self.assertNotIn("PANIC", output)
         self.assertNotIn("FAULT", output)
         self.assertIn("[app 0] multi-page image OK\n", output)
         self.assertIn("[app 0] EXIT status=0", output)
         pages = re.findall(r"GDB CACHE app=0 page=(\d+) lines=\d+ OK", observations)
-        self.assertEqual([int(page) for page in pages], list(range((image_size + 4095) // 4096)))
+        self.assertEqual([int(page) for page in pages], [0, 1, 2])
         self.assertIn("GDB CACHE OK", observations)
 
-    @verifies("REQ-VM-001")
+    @verifies("REQ-APP-001", "REQ-BUILD-001", "REQ-MM-006", "REQ-SYS-001")
+    def test_elf_static_storage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build(directory, "APP0=tests/fixtures/static_app.c")
+            image = Path(directory) / "kernel.bin"
+            output = emulate(image, "ALL APPS DONE\n")
+            _, observations = debug(image, "elf_static")
+        self.assertIn("[app 0] Static storage OK\n", output)
+        self.assertIn("[app 0] EXIT status=0\n", output)
+        self.assertIn("GDB ELF STATIC OK", observations)
+
+    @verifies("REQ-APP-001")
+    def test_rejects_invalid_embedded_elf(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build(directory)
+            root = Path(directory)
+            original = (root / "kernel.bin").read_bytes()
+            app = (root / "apps/0.elf").read_bytes()
+            self.assertEqual(original.count(app), 1)
+            image = root / "invalid.bin"
+            for offset, fmt, value in (
+                (32, "<Q", len(app) - 8),  # Truncated program header table
+                (72, "<Q", len(app)),  # Segment file range outside the ELF
+                (68, "<I", 7),  # Writable and executable
+                (64 + 56, "<I", 3),  # Interpreter after a valid load segment
+                (24, "<Q", APP_LOAD_ADDR + 4096),  # Entry in rodata
+            ):
+                with self.subTest(offset=offset):
+                    damaged = bytearray(app)
+                    struct.pack_into(fmt, damaged, offset, value)
+                    image.write_bytes(original.replace(app, damaged, 1))
+                    output = emulate(image, "ALL APPS DONE\n")
+                    self.assertIn("LOAD FAILED app=0 error=-22\n", output)
+                    self.assertNotIn("LOADED app=0", output)
+                    self.assertNotIn("PANIC", output)
+                    for index in (1, 2):
+                        self.assertIn(f"[app {index}] EXIT status=0\n", output)
+
+    @verifies("REQ-VM-001", "REQ-APP-001")
     def test_address_space_allocation_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             build(directory)
-            for number, message in (
-                (1, "cannot allocate app 0 address space"),
-                (2, "cannot allocate app 0 root table"),
-                (3, "cannot allocate app page at 0000000000400000"),
-                (4, "cannot allocate app page table at 0000000000400000"),
-                (5, "cannot allocate app page table at 0000000000400000"),
-                (6, "cannot allocate app page at 0000007fffffc000"),
-                (7, "cannot allocate app page table at 0000007fffffc000"),
-                (8, "cannot allocate app page table at 0000007fffffc000"),
-            ):
+            for number in range(1, 11):
                 with self.subTest(allocation=number):
                     output, observations = debug(Path(directory) / "kernel.bin", "allocation_failure", number)
                     self.assertIn(f"GDB ALLOCATION FAILURE {number} OK", observations)
-                    self.assertIn(f"PANIC: {message}", output)
-                    self.assertNotIn("LOADED", output)
+                    self.assertIn("LOAD FAILED app=0 error=-12\n", output)
+                    self.assertNotIn("LOADED app=0", output)
+                    self.assertNotIn("PANIC", output)
+                    for index in (1, 2):
+                        self.assertIn(f"[app {index}] EXIT status=0\n", output)
 
     @verifies("REQ-SCHED-001", "REQ-EXC-001", "REQ-PRINT-001", "REQ-MM-004", "REQ-MM-007")
     def test_preempts_without_syscalls(self):
@@ -431,9 +470,9 @@ class KernelTests(unittest.TestCase):
 
     @verifies("REQ-BUILD-001")
     def test_rejects_unsupported_app_sections(self):
-        for case in range(1, 7):
+        for case in range(3, 7):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
-                with self.assertRaisesRegex(AssertionError, "Application (static storage|image exceeds limit)"):
+                with self.assertRaisesRegex(AssertionError, "Application (unsupported section|image exceeds limit)"):
                     build(directory, "APP0=tests/fixtures/forbidden.c", f"EXTRA_CFLAGS=-DCASE={case}")
 
     @verifies("REQ-BUILD-001")
@@ -471,10 +510,9 @@ class KernelTests(unittest.TestCase):
             build(directory, f"APP0={source}")
             image = Path(directory) / "kernel.bin"
             before = image.read_bytes()
-            app_before = (Path(directory) / "apps/0.bin").read_bytes()
+            app_before = (Path(directory) / "apps/0.elf").read_bytes()
             artifacts = [Path(directory) / name for name in (
-                "kernel.elf", "kernel.bin", "apps/0.elf", "apps/0.bin",
-                "apps/1.elf", "apps/1.bin", "apps/2.elf", "apps/2.bin",
+                "kernel.elf", "kernel.bin", "apps/0.elf", "apps/1.elf", "apps/2.elf",
             )]
             timestamps = [artifact.stat().st_mtime_ns for artifact in artifacts]
             build(directory, f"APP0={source}")
@@ -483,10 +521,10 @@ class KernelTests(unittest.TestCase):
             )
             source.write_text("int app_main(void) { return 7; }\n")
             build(directory, f"APP0={source}")
-            self.assertNotEqual((Path(directory) / "apps/0.bin").read_bytes(), app_before)
+            self.assertNotEqual((Path(directory) / "apps/0.elf").read_bytes(), app_before)
             self.assertNotEqual(image.read_bytes(), before)
             self.assertEqual(
-                [artifact.stat().st_mtime_ns for artifact in artifacts[4:]], timestamps[4:],
+                [artifact.stat().st_mtime_ns for artifact in artifacts[3:]], timestamps[3:],
             )
             output = emulate(image, "ALL APPS DONE\n")
         self.assertIn("[app 0] EXIT status=7\n", output)

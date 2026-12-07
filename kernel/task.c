@@ -5,6 +5,7 @@
  */
 
 #include "kernel.h"
+#include "elf.h"
 #include "task.h"
 
 #include <miaow/mm.h>
@@ -43,11 +44,6 @@ static struct pt_regs *schedule(void)
 	}
 }
 
-static bool contains(uintptr_t start, size_t size, uintptr_t pointer, size_t length)
-{
-	return pointer >= start && pointer - start <= size && length <= size - (pointer - start);
-}
-
 static long sys_log(struct task_struct *task, uintptr_t pointer, size_t length)
 {
 	if (length > LOG_LIMIT) {
@@ -56,13 +52,13 @@ static long sys_log(struct task_struct *task, uintptr_t pointer, size_t length)
 	if (!length) {
 		return 0;
 	}
-	if (!contains(task->image, task->size, pointer, length) &&
-	    !contains(task->stack_bottom, APP_STACK_SIZE, pointer, length)) {
+	char buffer[LOG_LIMIT];
+	if (!read_user(task->mm, buffer, pointer, length)) {
 		return -EFAULT;
 	}
 	task_prefix();
 	for (size_t i = 0; i < length; i++) {
-		uart_putc(((const char *)pointer)[i]);
+		uart_putc(buffer[i]);
 	}
 	return (long)length;
 }
@@ -109,75 +105,62 @@ struct pt_regs *trap(struct pt_regs *regs, uint64_t irq)
 	return &task->regs;
 }
 
-static void *map_app_page(struct mm_struct *mm, uintptr_t address, pgprot_t prot)
+static int init_app(struct task_struct *task, const unsigned char *image, size_t size)
 {
-	struct page *page = alloc_pages(0);
-	if (!page) {
-		printk("PANIC: cannot allocate app page at %016lx\n", address);
-		kernel_panic();
+	struct mm_struct *mm = kzalloc(sizeof(*mm));
+	if (!mm) {
+		return -ENOMEM;
 	}
-	pte_t *pte = pte_alloc(mm, address);
-	if (!pte) {
-		__free_pages(page, 0);
-		printk("PANIC: cannot allocate app page table at %016lx\n", address);
-		kernel_panic();
+	mm->pgd = pgd_alloc(mm);
+	if (!mm->pgd) {
+		kfree(mm);
+		return -ENOMEM;
 	}
-	if (*pte) {
-		printk("PANIC: duplicate app mapping at %016lx\n", address);
-		kernel_panic();
+
+	uintptr_t entry;
+	int result = load_user_elf(mm, image, size, &entry);
+	if (!result) {
+		result = map_user_segment(mm, STACK_TOP - APP_STACK_SIZE, APP_STACK_SIZE, nullptr, 0, PAGE_SHARED);
 	}
-	void *destination = memset(page_address(page), 0, PAGE_SIZE);
-	set_pte_at(mm, address, pte, page_to_phys(page) | prot);
-	return destination;
+	if (result) {
+		free_user_image(mm);
+		kfree(mm);
+		return result;
+	}
+
+	task->mm = mm;
+	task->stack_top = STACK_TOP;
+	task->stack_bottom = STACK_TOP - APP_STACK_SIZE;
+	task->regs.pc = entry;
+	task->regs.sp = STACK_TOP;
+	task->regs.pstate = 0x340;
+	task->runnable = true;
+	return 0;
 }
 
 [[noreturn]] void start_apps(void)
 {
 	const unsigned char *starts[] = {app0_start, app1_start, app2_start};
 	const unsigned char *ends[] = {app0_end, app1_end, app2_end};
+	int first = -1;
 	for (unsigned i = 0; i < APP_COUNT; i++) {
 		struct task_struct *task = &tasks[i];
-		task->image = APP_LOAD_ADDR;
-		task->size = (uintptr_t)ends[i] - (uintptr_t)starts[i];
-		task->stack_top = STACK_TOP;
-		task->stack_bottom = task->stack_top - APP_STACK_SIZE;
-		if (!task->size || task->size > APP_IMAGE_SIZE || task->image + task->size > task->stack_bottom) {
-			printk("PANIC: invalid app %u image size\n", i);
-			kernel_panic();
+		int result = init_app(task, starts[i], (uintptr_t)ends[i] - (uintptr_t)starts[i]);
+		if (result) {
+			printk("LOAD FAILED app=%u error=%d\n", i, result);
+			continue;
 		}
-		task->mm = kzalloc(sizeof(*task->mm));
-		if (!task->mm) {
-			printk("PANIC: cannot allocate app %u address space\n", i);
-			kernel_panic();
+		if (first < 0) {
+			first = (int)i;
 		}
-		task->mm->pgd = pgd_alloc(task->mm);
-		if (!task->mm->pgd) {
-			printk("PANIC: cannot allocate app %u root table\n", i);
-			kernel_panic();
-		}
-		for (size_t offset = 0; offset < task->size; offset += PAGE_SIZE) {
-			size_t bytes = task->size - offset;
-			if (bytes > PAGE_SIZE) {
-				bytes = PAGE_SIZE;
-			}
-			void *destination = map_app_page(task->mm, task->image + offset, PAGE_READONLY_EXEC);
-			memcpy(destination, starts[i] + offset, bytes);
-			if (memcmp(destination, starts[i] + offset, bytes)) {
-				printk("PANIC: app %u image copy failed\n", i);
-				kernel_panic();
-			}
-			flush_icache_range((uintptr_t)destination, (uintptr_t)destination + bytes);
-		}
-		for (uintptr_t address = task->stack_bottom; address < task->stack_top; address += PAGE_SIZE) {
-			map_app_page(task->mm, address, PAGE_SHARED);
-		}
-		task->regs.pc = task->image;
-		task->regs.sp = task->stack_top;
-		task->regs.pstate = 0x340;
-		task->runnable = true;
-		printk("LOADED app=%u image=%016lx stack=%016lx copy=OK\n", i, task->image, task->stack_top);
+		printk("LOADED app=%u image=%016lx stack=%016lx copy=OK\n", i, (uintptr_t)APP_LOAD_ADDR, task->stack_top);
 	}
+	if (first < 0) {
+		printk("PANIC: no loadable apps\n");
+		kernel_panic();
+	}
+	current = (unsigned)first;
 	timer_init();
-	switch_mm(tasks[0].mm);
-	enter_app(&tasks[0].regs);
+	switch_mm(tasks[current].mm);
+	enter_app(&tasks[current].regs);
 }

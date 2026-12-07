@@ -7,6 +7,7 @@
 #ifndef _PGTABLE_H
 #define _PGTABLE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <miaow/memory.h>
@@ -48,6 +49,7 @@ typedef uint64_t pgprot_t;
 #define PAGE_KERNEL_RO     (PAGE_KERNEL | PTE_RDONLY)
 #define PAGE_KERNEL_ROX    ((PAGE_KERNEL & ~PTE_PXN) | PTE_RDONLY)
 #define PAGE_SHARED        (_PAGE_DEFAULT | PTE_USER | PTE_PXN | PTE_UXN)
+#define PAGE_READONLY      (PAGE_SHARED | PTE_RDONLY)
 #define PAGE_READONLY_EXEC (_PAGE_DEFAULT | PTE_USER | PTE_RDONLY | PTE_PXN)
 
 /* Grows into Linux's mm_struct with later milestones. */
@@ -61,5 +63,9 @@ pte_t *pte_alloc(struct mm_struct *mm, uintptr_t addr);
 void set_pte_at(struct mm_struct *mm, uintptr_t addr, pte_t *ptep, pte_t pte);
 void pte_clear(struct mm_struct *mm, uintptr_t addr, pte_t *ptep);
 void switch_mm(struct mm_struct *mm);
+int map_user_segment(struct mm_struct *mm, uintptr_t addr, size_t memsz,
+		     const unsigned char *source, size_t filesz, pgprot_t prot);
+void free_user_image(struct mm_struct *mm);
+bool read_user(const struct mm_struct *mm, void *dest, uintptr_t addr, size_t length);
 
 #endif /* _PGTABLE_H */

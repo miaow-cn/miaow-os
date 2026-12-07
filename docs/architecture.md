@@ -36,7 +36,7 @@ Each app has a separate TTBR0 address space:
 | Image | `0x400000` | Up to 64 KiB |
 | Stack | `0x7fffffc000`–`0x8000000000` | 16 KiB |
 
-These addresses come from [abi.h](../include/abi.h); the kernel layout comes from [memory.h](../include/miaow/memory.h). Each app has its own ELF for debugging; only its flat code/constants binary is embedded and copied. Writable static storage, TLS, runtime initialization and oversized images fail at link time. There is no ELF parser, relocation loader, or filesystem.
+App ELFs are embedded in the boot image. [elf.c](../kernel/elf.c) loads static AArch64 `ET_EXEC` segments and starts at `e_entry`. There is no dynamic linking or filesystem.
 
 ## Memory Management
 
@@ -65,13 +65,14 @@ During early startup, before enabling the MMU, data accesses behave as Device ty
 | TTBR1: PL011, 4 KiB, at `IO_OFFSET` + PA | Device-nGnRnE, MAIR index 0 (`0x00`) | `PROT_DEVICE_nGnRnE`: EL1 read/write |
 | TTBR1: GIC distributor, 64 KiB | Same Device attribute | Same |
 | TTBR1: CPU 0 redistributor and SGI frame, 128 KiB | Same Device attribute | Same |
-| TTBR0: app image pages | Same RAM attribute | `PAGE_READONLY_EXEC`: EL0 read/execute, EL1 read |
-| TTBR0: app stack pages | Same RAM attribute | `PAGE_SHARED`: EL0 and EL1 read/write |
+| TTBR0: app text | Same RAM attribute | EL0 RX |
+| TTBR0: app rodata | Same RAM attribute | EL0 R/NX |
+| TTBR0: app data and stack | Same RAM attribute | EL0 RW/NX |
 
 Everything not listed as executable is execute-never; each TTBR0 maps only its own image and stack. User entries remain global (`nG = 0`) until ASIDs are introduced. Kernel text and rodata have no writable alias. App code is written through its EL1-only linear alias.
 
 Like the first ARM64 Linux port, the kernel image lives inside the linear map:
-it is linked at `PAGE_OFFSET + 0x80000` and loaded at `PHYS_OFFSET + 0x80000`, so one mapping serves both. [memory.h](../include/miaow/memory.h) makes the boundary explicit. `__pa()` and `__va()` convert between linear-map pointers and physical addresses; `page_address()` and `virt_to_page()` do the same for `struct page`. memblock, table descriptors, TTBRs, and device tree pointer are physical. The buddy system, slab objects, and `kmalloc` are virtual. The kernel writes app pages through the linear map. Syscalls read app buffers through their user addresses. Drivers use `IO_ADDRESS()`.
+it is linked at `PAGE_OFFSET + 0x80000` and loaded at `PHYS_OFFSET + 0x80000`, so one mapping serves both. [memory.h](../include/miaow/memory.h) makes the boundary explicit. `__pa()` and `__va()` convert between linear-map pointers and physical addresses; `page_address()` and `virt_to_page()` do the same for `struct page`. memblock, table descriptors, TTBRs, and device tree pointer are physical. The buddy system, slab objects, and `kmalloc` are virtual. The kernel loads app pages and reads checked app buffers through the linear map. Drivers use `IO_ADDRESS()`.
 
 The switch follows Linux's `__enable_mmu`/`__turn_mmu_on`/`__mmap_switched`:
 
@@ -101,7 +102,7 @@ The memory fixture exercises a live leaf replacement with break-before-make and 
 ## Follow the Execution
 
 1. [boot.S](../kernel/boot.S) masks exceptions, selects the EL1 stack, turns off MMU/caches, and clears BSS at physical addresses. It then calls `mmu_init()`, jumps to the high kernel mapping, installs the 2 KiB-aligned vector table, and removes the identity map. Instruction and data caches are enabled.
-2. [main.c](../kernel/main.c) prints actual CPU control state, then `mem_init()` ([init.c](../mm/init.c)) brings up the allocators. [task.c](../kernel/task.c) allocates separate roots, image pages and zeroed stacks, verifies each copy, synchronizes its instruction cache, and initializes PC, SP and EL0t PSTATE.
+2. [main.c](../kernel/main.c) initializes the allocators. [task.c](../kernel/task.c) loads each ELF into its own address space with a zeroed stack and initializes EL0t state. A failed load frees its mappings and skips that app.
 3. [timer.c](../kernel/timer.c) initializes the GICv3 distributor, wakes the redistributor, enables Group 1 timer PPI 30, and enables the system-register CPU interface. `CNTFRQ_EL0 / 100` supplies a nominal 10 ms quantum.
 4. [vectors.S](../kernel/vectors.S) enters EL0 using `ERET`. On `SVC` or IRQ it saves every integer register before C code can clobber it, plus `SP_EL0`, `ELR_EL1` and `SPSR_EL1`. C/assembly offsets are checked in [context.h](../kernel/context.h).
 5. `trap()` handles a syscall or acknowledges the timer. Scheduling selects a runnable task, switches TTBR0 and flushes the TLB. `ERET` restores that task's registers, PC and flags and resumes EL0 with IRQ enabled.
@@ -119,7 +120,7 @@ A task that exits or faults is no longer runnable. If one remains it keeps runni
 | 0 | `log(pointer, length)` | Payload byte count, or negative error |
 | 1 | `exit(status)` | Records status; never returns |
 
-Logs accept 0 to 256 bytes from the current app's actual image or stack. Zero length never dereferences the pointer. The `[app N] ` prefix is not counted in the result. Bounds checks reject invalid or crossing ranges, including kernel and device addresses. A shared numerical user address resolves only through the caller's page table. Errors are `-14` (`EFAULT`), `-22` (`EINVAL`, excessive length), and `-38` (`ENOSYS`, unknown call).
+Logs accept up to 256 bytes from readable pages in the caller's address space. A zero-length log never dereferences the pointer. The prefix is not counted. Invalid ranges return `-EFAULT`, excessive length `-EINVAL`, and unknown calls `-ENOSYS`.
 
 [app.h](../apps/app.h) contains the small register-based wrapper and stack-based integer formatting. [start.S](../apps/start.S) calls `app_main()` and exits with its return value. There is no user libc or `printf` for applications. Kernel diagnostics go through `printk` ([printk.c](../lib/printk.c)) over the polling UART, while log syscall payloads stay byte-exact and bypass the formatter.
 

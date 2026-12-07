@@ -5,6 +5,7 @@
  */
 
 #include "kernel.h"
+#include "abi.h"
 
 #include <miaow/mm.h>
 #include <miaow/pgtable.h>
@@ -150,4 +151,91 @@ void switch_mm(struct mm_struct *mm)
 	write_sysreg(__pa(mm->pgd), ttbr0_el1);
 	__asm__ volatile("isb" : : : "memory");
 	flush_tlb_all();
+}
+
+static pte_t *pte_lookup(const struct mm_struct *mm, uintptr_t addr)
+{
+	pgd_t root = mm->pgd[pgd_index(addr)];
+	if ((root & PMD_TYPE_TABLE) != PMD_TYPE_TABLE) {
+		return nullptr;
+	}
+	const pmd_t *pmd = __va(root & PTE_ADDR_MASK);
+	pmd_t entry = pmd[pmd_index(addr)];
+	if ((entry & PMD_TYPE_TABLE) != PMD_TYPE_TABLE) {
+		return nullptr;
+	}
+	pte_t *pte = __va(entry & PTE_ADDR_MASK);
+	return pte + pte_index(addr);
+}
+
+int map_user_segment(struct mm_struct *mm, uintptr_t addr, size_t memsz,
+		     const unsigned char *source, size_t filesz, pgprot_t prot)
+{
+	for (uintptr_t va = addr & ~(PAGE_SIZE - 1UL); va < addr + memsz; va += PAGE_SIZE) {
+		pte_t *pte = pte_alloc(mm, va);
+		if (!pte) {
+			return -ENOMEM;
+		}
+		if (*pte) {
+			return -EINVAL;
+		}
+		unsigned char *page = get_zeroed_page();
+		if (!page) {
+			return -ENOMEM;
+		}
+		uintptr_t first = va < addr ? addr : va;
+		size_t offset = first - addr;
+		if (offset < filesz) {
+			size_t bytes = filesz - offset;
+			size_t room = PAGE_SIZE - (first - va);
+			memcpy(page + (first - va), source + offset, bytes < room ? bytes : room);
+		}
+		set_pte_at(mm, va, pte, __pa(page) | prot);
+		if (!(prot & PTE_UXN)) {
+			flush_icache_range((uintptr_t)page, (uintptr_t)page + PAGE_SIZE);
+		}
+	}
+	return 0;
+}
+
+static void free_user_pages(struct mm_struct *mm, uintptr_t start, uintptr_t end)
+{
+	for (uintptr_t addr = start; addr < end; addr += PAGE_SIZE) {
+		pte_t *pte = pte_lookup(mm, addr);
+		if (pte && (*pte & PTE_VALID)) {
+			free_page(__va(*pte & PTE_ADDR_MASK));
+		}
+	}
+}
+
+/* The failed image was never installed in TTBR0. */
+void free_user_image(struct mm_struct *mm)
+{
+	free_user_pages(mm, APP_LOAD_ADDR, APP_LOAD_ADDR + APP_IMAGE_SIZE);
+	free_user_pages(mm, STACK_TOP - APP_STACK_SIZE, STACK_TOP);
+	pgd_free(mm, mm->pgd);
+}
+
+bool read_user(const struct mm_struct *mm, void *dest, uintptr_t addr, size_t length)
+{
+	if (addr >= TASK_SIZE || length > TASK_SIZE - addr) {
+		return false;
+	}
+	unsigned char *out = dest;
+	while (length) {
+		const pte_t *pte = pte_lookup(mm, addr);
+		if (!pte || (*pte & (PTE_VALID | PTE_USER)) != (PTE_VALID | PTE_USER)) {
+			return false;
+		}
+		size_t offset = addr & (PAGE_SIZE - 1);
+		size_t bytes = PAGE_SIZE - offset;
+		if (bytes > length) {
+			bytes = length;
+		}
+		memcpy(out, __va((*pte & PTE_ADDR_MASK) + offset), bytes);
+		out += bytes;
+		addr += bytes;
+		length -= bytes;
+	}
+	return true;
 }

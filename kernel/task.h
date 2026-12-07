@@ -15,8 +15,6 @@ struct mm_struct;
 struct task_struct {
 	struct pt_regs regs;
 	struct mm_struct *mm;
-	uintptr_t image;
-	size_t size;
 	uintptr_t stack_bottom;
 	uintptr_t stack_top;
 	bool runnable;

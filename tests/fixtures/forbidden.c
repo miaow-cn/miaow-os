@@ -6,11 +6,7 @@
 
 #include "app.h"
 
-#if CASE == 1
-volatile int storage = 1;
-#elif CASE == 2
-volatile int storage;
-#elif CASE == 3
+#if CASE == 3
 thread_local volatile int storage;
 #elif CASE == 4
 __attribute__((constructor)) void initialize(void) { __asm__ volatile(""); }

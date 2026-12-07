@@ -29,17 +29,11 @@ foreach(INDEX RANGE 0 2)
     target_include_directories(app${INDEX} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_options(app${INDEX} PRIVATE
         "LINKER:--orphan-handling=error"
+        "LINKER:-z,max-page-size=4096"
         "LINKER:-T,${APP_LINKER}"
     )
     add_dependencies(app${INDEX} app_linker)
-    set(APP_BIN "${CMAKE_CURRENT_BINARY_DIR}/${INDEX}.bin")
-    add_custom_command(
-        OUTPUT "${APP_BIN}"
-        COMMAND "${CMAKE_OBJCOPY}" -O binary "$<TARGET_FILE:app${INDEX}>" "${APP_BIN}"
-        DEPENDS app${INDEX}
-        VERBATIM
-    )
-    list(APPEND APP_BINARIES "${APP_BIN}")
+    list(APPEND APP_ELFS "${CMAKE_CURRENT_BINARY_DIR}/${INDEX}.elf")
 endforeach()
-add_custom_target(app_images DEPENDS ${APP_BINARIES})
-set(APP_BINARIES "${APP_BINARIES}" PARENT_SCOPE)
+add_custom_target(app_images DEPENDS app0 app1 app2)
+set(APP_ELFS "${APP_ELFS}" PARENT_SCOPE)

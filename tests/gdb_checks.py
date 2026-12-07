@@ -42,7 +42,10 @@ def task_root(identifier):
 
 
 def task_pte(identifier, address):
-    table = linear(task_root(identifier))
+    return root_pte(linear(task_root(identifier)), address)
+
+
+def root_pte(table, address):
     for shift in (30, 21):
         entry = word(table + ((address >> shift) & 511) * 8)
         if not entry:
@@ -199,6 +202,68 @@ def boot():
     print("GDB BOOT OK")
 
 
+def boot_symbols():
+    target = value("&__mmap_switched")
+    data = value("&__fdt_pointer")
+    gdb.execute("source tools/gdb_symbols.py")
+    assert value("&_text") == PHYS_OFFSET + 0x80000
+    early = gdb.Breakpoint("mmu_init", type=gdb.BP_HARDWARE_BREAKPOINT)
+    assert early.locations[0].address == value("&mmu_init")
+    gdb.execute("continue")
+    assert value("$pc") == value("&mmu_init")
+    assert value("__fdt_pointer") == value("$x19")
+    early.delete()
+    gdb.execute("continue")
+    assert value("$pc") == value("&__mmap_switched") == target
+    assert value("&__fdt_pointer") == data
+    stop_at("start_kernel")
+    assert value("__fdt_pointer") != 0
+    print("GDB BOOT SYMBOLS OK")
+
+
+def elf_pages(identifier):
+    start = value(f"&app{identifier}_start")
+    size = value(f"&app{identifier}_end") - start
+    elf = bytes(gdb.selected_inferior().read_memory(start, size))
+
+    def field(offset, width):
+        return int.from_bytes(elf[offset:offset + width], "little")
+
+    pages = {}
+    phoff = field(32, 8)
+    phentsize = field(54, 2)
+    for pos in range(phoff, phoff + phentsize * field(56, 2), phentsize):
+        if field(pos, 4) != 1:
+            continue
+        flags = field(pos + 4, 4)
+        offset, va = field(pos + 8, 8), field(pos + 16, 8)
+        filesz, memsz = field(pos + 32, 8), field(pos + 40, 8)
+        for addr in range(va, va + memsz, PAGE_SIZE):
+            page = elf[offset + addr - va:offset + min(filesz, addr - va + PAGE_SIZE)]
+            pages[addr] = flags, page.ljust(PAGE_SIZE, b"\0")
+    return field(24, 8), pages
+
+
+def check_elf_pages(identifier, mappings):
+    entry, pages = elf_pages(identifier)
+    assert value(f"tasks[{identifier}].regs.pc") == entry
+    for address, (flags, data) in pages.items():
+        descriptor = mappings[address]
+        assert descriptor & ~ADDRESS == (NORMAL | USER | PXN |
+                                         (0 if flags & 2 else RDONLY) |
+                                         (0 if flags & 1 else UXN))
+        assert bytes(gdb.selected_inferior().read_memory(linear(descriptor & ADDRESS), PAGE_SIZE)) == data
+    return pages
+
+
+def elf_static():
+    stop_at("enter_app")
+    _, mappings = user_mappings(0)
+    pages = check_elf_pages(0, mappings)
+    assert {flags for flags, _ in pages.values()} == {4, 5, 6}
+    print("GDB ELF STATIC OK")
+
+
 def cache():
     stop_at("mmu_init", before_mmu=True)
     events = []
@@ -222,14 +287,17 @@ def cache():
         probe.delete()
     print("GDB CACHE BOOT OK")
     for identifier in range(3):
-        offset = 0
-        while True:
+        _, pages = elf_pages(identifier)
+        stop_at("load_user_elf")
+        root = value("((struct mm_struct *)$x0)->pgd")
+        for addr, (flags, _) in pages.items():
+            if not flags & 1:
+                continue
             stop_at("flush_icache_range")
             start, end = value("$x0"), value("$x1")
-            size = value(f"tasks[{identifier}].size")
-            descriptor = task_pte(identifier, APP_LOAD_ADDR + offset)
+            descriptor = root_pte(root, addr)
             assert start == linear(descriptor & ADDRESS)
-            assert end - start == min(PAGE_SIZE, size - offset)
+            assert end - start == PAGE_SIZE
             assert value("$SCTLR") & 0x1004 == 0x1004
             line = 4 << ((value("$CTR_EL0") >> 16) & 15)
             code = instructions("flush_icache_range")
@@ -252,11 +320,8 @@ def cache():
             for instruction in code[barrier:barrier + 5]:
                 assert value("$pc") == instruction["addr"]
                 gdb.execute("stepi")
-            print(f"GDB CACHE app={identifier} page={offset // PAGE_SIZE} "
+            print(f"GDB CACHE app={identifier} page={(addr - APP_LOAD_ADDR) // PAGE_SIZE} "
                   f"lines={len(range(start & -line, end, line))} OK")
-            offset += PAGE_SIZE
-            if offset >= size:
-                break
     stop_at("enter_app")
     print("GDB CACHE OK")
 
@@ -273,23 +338,13 @@ def address_spaces():
     tables = []
 
     for identifier in range(3):
-        assert value(f"tasks[{identifier}].image") == APP_LOAD_ADDR
         assert value(f"tasks[{identifier}].stack_top") == STACK_TOP
-        size = value(f"tasks[{identifier}].size")
-        source = bytes(inferior.read_memory(value(f"&app{identifier}_start"), size))
-        copied = bytearray()
         task_tables, mappings = user_mappings(identifier)
         tables.extend(task_tables)
-        image_addresses = list(range(APP_LOAD_ADDR, APP_LOAD_ADDR + size, PAGE_SIZE))
+        pages = check_elf_pages(identifier, mappings)
         stack_addresses = list(range(STACK_TOP - APP_STACK_SIZE, STACK_TOP, PAGE_SIZE))
-        assert set(mappings) == set(image_addresses + stack_addresses)
-        for offset in range(0, size, PAGE_SIZE):
-            descriptor = mappings[APP_LOAD_ADDR + offset]
-            assert descriptor & ~ADDRESS == NORMAL | USER | RDONLY | PXN
-            backing.append(descriptor & ADDRESS)
-            copied.extend(inferior.read_memory(linear(descriptor & ADDRESS), PAGE_SIZE))
-        assert bytes(copied[:size]) == source
-        assert bytes(copied[size:]) == bytes(len(copied) - size)
+        assert set(mappings) == set(pages) | set(stack_addresses)
+        backing.extend(mappings[addr] & ADDRESS for addr in pages)
         for address in stack_addresses:
             descriptor = mappings[address]
             assert descriptor & ~ADDRESS == NORMAL | USER | PXN | UXN
@@ -369,10 +424,18 @@ def cross_task():
 
 def allocation_failure(number):
     stop_at("start_apps")
+    def free_pages():
+        return sum(value(f"free_area[{order}].nr_free") << order for order in range(11))
+
+    baseline = free_pages()
     for _ in range(number):
         stop_at("alloc_pages")
     gdb.execute("return (struct page *)0")
-    stop_at("kernel_panic")
+    stop_at("printk")
+    assert free_pages() == baseline
+    assert not value("tasks[0].mm")
+    assert not value("tasks[0].runnable")
+    stop_at("timer_stop")
     print(f"GDB ALLOCATION FAILURE {number} OK")
 
 
@@ -386,7 +449,7 @@ def preempt():
         assert identifier == tick % 3
         frame = gdb.parse_and_eval("*(struct pt_regs *)$x0")
         task = gdb.parse_and_eval(f"tasks[{identifier}]")
-        assert int(task["image"]) <= int(frame["pc"]) < int(task["image"] + task["size"])
+        assert APP_LOAD_ADDR <= int(frame["pc"]) < APP_LOAD_ADDR + PAGE_SIZE
         assert int(frame["pstate"]) & 0xf000008f == 0x60000000
         assert int(frame["sp"]) == int(task["stack_top"]) - 16
         for register in range(1, 31):

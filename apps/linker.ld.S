@@ -7,18 +7,29 @@
 #include "abi.h"
 
 ENTRY(_start)
+PHDRS
+{
+	text PT_LOAD FLAGS(5);
+	rodata PT_LOAD FLAGS(4);
+	data PT_LOAD FLAGS(6);
+	stack PT_GNU_STACK FLAGS(6);
+}
 SECTIONS
 {
 	. = APP_LOAD_ADDR;
-	.text : { KEEP(*(.text.start)) *(.text .text.*) }
-	.rodata : { *(.rodata .rodata.*) }
+	.text : { *(.text) KEEP(*(.text.start)) *(.text.*) } :text
+	. = ALIGN(0x1000);
+	.rodata : { *(.rodata .rodata.*) } :rodata
+	. = ALIGN(0x1000);
+	.data : { *(.data .data.* .sdata .sdata.*) } :data
+	.bss (NOLOAD) : { *(.bss .bss.* .sbss .sbss.*) } :data
 	ASSERT(. - APP_LOAD_ADDR <= APP_IMAGE_SIZE, "Application image exceeds limit")
 	.forbidden : {
-		*(.data .data.* .bss .bss.* COMMON .sdata* .sbss*)
+		*(COMMON)
 		*(.tdata* .tbss* .init* .fini* .ctors* .dtors* .got* .dynamic .dynsym .dynstr)
 		*(.iplt .igot.plt .rela.*)
 	}
-	ASSERT(SIZEOF(.forbidden) == 0, "Application static storage or runtime initialization is unsupported")
+	ASSERT(SIZEOF(.forbidden) == 0, "Application unsupported section")
 	.debug_info 0 : { *(.debug_info) }
 	.debug_abbrev 0 : { *(.debug_abbrev) }
 	.debug_line 0 : { *(.debug_line) }

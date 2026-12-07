@@ -6,6 +6,8 @@
 
 #include "app.h"
 
+__asm__(".pushsection .text.padding,\"ax\"\n.space 8192\n.popsection");
+
 static const unsigned char data[8193] = {
 	[0] = 0x12,
 	[4095] = 0x34,

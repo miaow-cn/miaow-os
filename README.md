@@ -32,7 +32,7 @@ The apps run and exit with status zero. Log order varies with timer delivery. Af
 
 ## Configure
 
-The default output is `build/kernel.bin`, with symbols in `build/kernel.elf` and independent app ELF/bin files under `build/apps/`.
+The default output is `build/kernel.bin`, with symbols in `build/kernel.elf` and embedded app ELFs built under `build/apps/`.
 The default [toolchain file](cmake/aarch64.cmake) uses the `aarch64-linux-gnu-` prefix. Select another compatible prefix with `-DCROSS_COMPILE=...` on the initial configure, or supply your own `-DCMAKE_TOOLCHAIN_FILE=...`.
 
 Application sources and extra compiler flags are CMake cache options. They can be changed by reconfiguring the same build directory:

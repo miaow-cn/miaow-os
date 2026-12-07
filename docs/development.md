@@ -61,7 +61,7 @@ qemu-system-aarch64 <run-target-flags> -s -S &
 gdb build/kernel.elf -ex 'target remote :1234'
 ```
 
-The CPU halts at QEMU's entry stub at 0x40000000, which hands the DTB pointer to the kernel image at 0x40080000; the launch configuration breaks on that physical entry. Symbols are linked at high addresses, so code before `__mmap_switched` (boot.S and `mmu_init`) runs at physical aliases: subtract `0xffffffbfc0000000` from a symbol address to break there. Symbolic breakpoints work from `__mmap_switched` on. Debug the kernel itself; apps are stripped raw binaries at fixed addresses with no symbol file.
+After connecting, run `source tools/gdb_symbols.py`. It loads physical symbol addresses at reset, stops at `__mmap_switched`, and restores virtual addresses there. Continue debugging with the same symbol names. App symbols are in `build/apps/*.elf`.
 
 `.venv/bin/python tools/get.py item1 [item2 [item3 [...]]]` prints system or cpu registers and memory words from a bare reset machine, which answers "what does the hardware default to?" without a build. See the script's docstring for details.
 

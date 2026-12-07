@@ -9,6 +9,7 @@
 
 #define __NR_log       0
 #define __NR_exit      1
+#define ENOMEM         12
 #define EFAULT         14
 #define EINVAL         22
 #define ENOSYS         38
