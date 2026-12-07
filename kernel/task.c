@@ -162,5 +162,5 @@ static int init_app(struct task_struct *task, const unsigned char *image, size_t
 	current = (unsigned)first;
 	timer_init();
 	switch_mm(tasks[current].mm);
-	enter_app(&tasks[current].regs);
+	ret_to_user(&tasks[current].regs);
 }

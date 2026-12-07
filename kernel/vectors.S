@@ -62,8 +62,8 @@ dispatch:
 	mov x0, sp
 	bl trap
 	add sp, sp, #S_FRAME_SIZE
-.global enter_app
-enter_app:
+.global ret_to_user
+ret_to_user:
 	mov x30, x0
 	ldr x9, [x30, #S_SP]
 	msr sp_el0, x9

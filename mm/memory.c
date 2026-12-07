@@ -56,6 +56,23 @@ static uint64_t *table_alloc(uint64_t *entry)
 	return __va(*entry & PTE_ADDR_MASK);
 }
 
+static pgd_t *pgd_offset(const struct mm_struct *mm, uintptr_t addr)
+{
+	return mm->pgd + pgd_index(addr);
+}
+
+static pmd_t *pmd_offset(const pgd_t *pgd, uintptr_t addr)
+{
+	pmd_t *pmd = __va(*pgd & PTE_ADDR_MASK);
+	return pmd + pmd_index(addr);
+}
+
+static pte_t *pte_offset_kernel(const pmd_t *pmd, uintptr_t addr)
+{
+	pte_t *pte = __va(*pmd & PTE_ADDR_MASK);
+	return pte + pte_index(addr);
+}
+
 /**
  * @brief Allocate an empty L1 root table.
  *
@@ -101,7 +118,7 @@ void pgd_free([[maybe_unused]] struct mm_struct *mm, pgd_t *pgd)
  */
 pte_t *pte_alloc(struct mm_struct *mm, uintptr_t addr)
 {
-	pmd_t *pmd = table_alloc(mm->pgd + pgd_index(addr));
+	pmd_t *pmd = table_alloc(pgd_offset(mm, addr));
 
 	if (!pmd) {
 		return nullptr;
@@ -155,17 +172,15 @@ void switch_mm(struct mm_struct *mm)
 
 static pte_t *pte_lookup(const struct mm_struct *mm, uintptr_t addr)
 {
-	pgd_t root = mm->pgd[pgd_index(addr)];
-	if ((root & PMD_TYPE_TABLE) != PMD_TYPE_TABLE) {
+	const pgd_t *pgd = pgd_offset(mm, addr);
+	if ((*pgd & PMD_TYPE_TABLE) != PMD_TYPE_TABLE) {
 		return nullptr;
 	}
-	const pmd_t *pmd = __va(root & PTE_ADDR_MASK);
-	pmd_t entry = pmd[pmd_index(addr)];
-	if ((entry & PMD_TYPE_TABLE) != PMD_TYPE_TABLE) {
+	const pmd_t *pmd = pmd_offset(pgd, addr);
+	if ((*pmd & PMD_TYPE_TABLE) != PMD_TYPE_TABLE) {
 		return nullptr;
 	}
-	pte_t *pte = __va(entry & PTE_ADDR_MASK);
-	return pte + pte_index(addr);
+	return pte_offset_kernel(pmd, addr);
 }
 
 int map_user_segment(struct mm_struct *mm, uintptr_t addr, size_t memsz,

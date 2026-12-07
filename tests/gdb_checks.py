@@ -257,7 +257,7 @@ def check_elf_pages(identifier, mappings):
 
 
 def elf_static():
-    stop_at("enter_app")
+    stop_at("ret_to_user")
     _, mappings = user_mappings(0)
     pages = check_elf_pages(0, mappings)
     assert {flags for flags, _ in pages.values()} == {4, 5, 6}
@@ -322,12 +322,12 @@ def cache():
                 gdb.execute("stepi")
             print(f"GDB CACHE app={identifier} page={(addr - APP_LOAD_ADDR) // PAGE_SIZE} "
                   f"lines={len(range(start & -line, end, line))} OK")
-    stop_at("enter_app")
+    stop_at("ret_to_user")
     print("GDB CACHE OK")
 
 
 def address_spaces():
-    stop_at("enter_app")
+    stop_at("ret_to_user")
     inferior = gdb.selected_inferior()
     roots = [task_root(identifier) for identifier in range(3)]
     assert len(set(roots)) == 3
@@ -380,7 +380,7 @@ def address_spaces():
         stop_at("trap")
         assert value("$x1") == 1
         assert value("current") == tick % 3
-        stop_at("enter_app")
+        stop_at("ret_to_user")
         selected = (tick + 1) % 3
         assert value("current") == selected
         assert value("$TTBR0_EL1") == roots[selected]
@@ -394,7 +394,7 @@ def address_spaces():
 
 
 def same_va():
-    stop_at("enter_app")
+    stop_at("ret_to_user")
     inferior = gdb.selected_inferior()
     address = STACK_TOP - PAGE_SIZE
     for identifier in range(3):
@@ -407,7 +407,7 @@ def same_va():
 
 
 def cross_task():
-    stop_at("enter_app")
+    stop_at("ret_to_user")
     addresses = [
         task_pte(1, APP_LOAD_ADDR) & ADDRESS,
         task_pte(2, STACK_TOP - PAGE_SIZE) & ADDRESS,
@@ -457,7 +457,7 @@ def preempt():
         progress = int(frame["regs"][0])
         assert progress > counts[identifier]
         counts[identifier] = progress
-        stop_at("enter_app")
+        stop_at("ret_to_user")
         selected = (identifier + 1) % 3
         assert value("current") == selected
         assert value("$x0") == value(f"&tasks[{selected}].regs")
@@ -470,7 +470,7 @@ def survivor():
     for _ in range(30):
         stop_at("trap")
         before = value("current")
-        stop_at("enter_app")
+        stop_at("ret_to_user")
         after = value("current")
         assert value(f"tasks[{after}].runnable")
         assert value("$x0") == value(f"&tasks[{after}].regs")
