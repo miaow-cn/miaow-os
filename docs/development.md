@@ -7,7 +7,7 @@ Supreme rule: Keep all descriptions/comments/statements/requirements/commitmessa
 
 ## Requirements
 
-[requirements.toml](requirements.toml) is the single register (parssed by Python `tomllib`). Each entry has exactly:
+[requirements.toml](requirements.toml) is the single register. Each entry has exactly:
 
 | Field | Contract |
 | --- | --- |
@@ -18,6 +18,19 @@ Supreme rule: Keep all descriptions/comments/statements/requirements/commitmessa
 | `status` | `planned`, `implemented`, or `retired` |
 
 Add requirements before implementation: `planned` until code and acceptance tests exist, then `implemented`, then run the gate. IDs are permanent — keep retired entries, never renumber/reuse; use Git history, not a change log. Evolving a contract updates its entry; distinct behavior gets a new ID; bug fixes reuse the original requirement. Traceability is one-way: tests name the requirements they verify. 
+
+## Coding
+### Style
+
+Follow the Linux coding style unless explicitly requested otherwise.
+
+### Naming
+
+Linux function responsibilities are generally stable. Use the corresponding Linux function name when the responsibility matches, even in a simplified or independently written implementation. Keeping the name makes it easier to find where new or changed code belongs, keeps responsibilities clear, and makes changes easier to trace.
+
+Apply the same rule to shared data structures and their members. 
+
+Matching signatures are a long-term goal. We start by matching names and responsibilities first.
 
 ## Tests and Evidence
 

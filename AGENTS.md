@@ -20,9 +20,10 @@ Supreme rule: Keep all descriptions/comments/statements/requirements/commitmessa
 See [docs/development.md](docs/development.md) for schema and test conventions. Reuse an existing requirement for a bug fix to unchanged behavior. Keep IDs stable; retain retired entries and never reuse their IDs. Do not maintain a second matrix.
 
 ## Linux Reference
-- The Linux at `~/linux` and its Git history are the primary design reference. Consult them before any design. Prefer a smaller and clearer revision that already contains the algorithm. tips: use `git log --follow`.
+- The Linux at `~/linux` and its Git history are the primary design reference. Consult them before any design. Prefer a smaller and clearer revision that already contains the algorithm.
 - Port rather than reinvent: copy the upstream code, then delete everything this project does not need. Write original code only when the upstream file is unusable for license reasons, or when so little would survive the simplification that nothing recognizable remains.
 - Simplify to learning scale: single CPU,  no NUMA, zones.
+- Match Linux symbol names when responsibilities match; see [Naming](docs/development.md#naming).
 - Check the upstream `SPDX-License-Identifier` before copying. `GPL-2.0-or-later` may be relicensed to `GPL-3.0-or-later`; `GPL-2.0-only` keeps its original notices. Record the upstream path and exact commit or tag in [docs/third-party.md](docs/third-party.md).
 
 ## Environment
