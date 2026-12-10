@@ -100,20 +100,22 @@ ret_from_fork:
 .global cpu_switch_to
 .type cpu_switch_to, %function
 cpu_switch_to:
-	.irp reg,19,20,21,22,23,24,25,26,27,28
-	str x\reg, [x0, #(8 * (\reg - 19))]
-	.endr
-	mov x2, sp
-	str x29, [x0, #CPU_FP]
-	str x2, [x0, #CPU_SP]
-	str x30, [x0, #CPU_PC]
-	.irp reg,19,20,21,22,23,24,25,26,27,28
-	ldr x\reg, [x1, #(8 * (\reg - 19))]
-	.endr
-	ldr x29, [x1, #CPU_FP]
-	ldr x2, [x1, #CPU_SP]
-	ldr x30, [x1, #CPU_PC]
-	mov sp, x2
+	mov x9, sp
+	stp x19, x20, [x0], #16
+	stp x21, x22, [x0], #16
+	stp x23, x24, [x0], #16
+	stp x25, x26, [x0], #16
+	stp x27, x28, [x0], #16
+	stp x29, x9, [x0], #16
+	str x30, [x0]
+	ldp x19, x20, [x1], #16
+	ldp x21, x22, [x1], #16
+	ldp x23, x24, [x1], #16
+	ldp x25, x26, [x1], #16
+	ldp x27, x28, [x1], #16
+	ldp x29, x9, [x1], #16
+	ldr x30, [x1]
+	mov sp, x9
 	ret
 .size cpu_switch_to, . - cpu_switch_to
 .section .note.GNU-stack, "", %progbits

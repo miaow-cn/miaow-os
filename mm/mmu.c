@@ -182,12 +182,27 @@ static void create_pgd_mapping(pgd_t *pgdir, uintptr_t phys, uintptr_t virt, siz
 	}
 }
 
-/* Overwrites the segment's linear map pages, which are its only mapping. */
+/**
+ * @brief Set permissions on a kernel segment in the linear map.
+ *
+ * @details Replaces the segment's only mapping, leaving no writable alias.
+ * Called with the MMU off, when symbol addresses are physical.
+ *
+ * @param start Page-aligned physical start of the segment.
+ * @param end Page-aligned physical end of the segment, exclusive.
+ * @param prot Page attributes and access permissions.
+ */
 static void map_kernel_segment(const char *start, const char *end, pgprot_t prot)
 {
 	create_pgd_mapping(swapper_pg_dir, (uintptr_t)start, (uintptr_t)__va(start), (size_t)(end - start), prot);
 }
 
+/**
+ * @brief Invalidate all local EL1/EL0 TLB entries.
+ *
+ * @details Publishes page-table writes before invalidation and completes it
+ * before subsequent execution, covering all ASIDs and global entries.
+ */
 void flush_tlb_all(void)
 {
 	__asm__ volatile("dsb ishst\n\t"
@@ -199,9 +214,14 @@ void flush_tlb_all(void)
 			 : "memory");
 }
 
-/*
- * Callers change only leaf entries, so VALE1 keeps cached L1/L2 entries. It also matches
- * global entries, which all user pages are until ASIDs exist.
+/**
+ * @brief Invalidate a local leaf translation for a virtual address.
+ *
+ * @details Publishes page-table writes and completes invalidation before
+ * returning. VALE1 keeps cached L1/L2 entries, so callers must change only leaf
+ * entries. Matches ASID 0 and global entries; user pages are currently global.
+ *
+ * @param addr Virtual address within the page to invalidate.
  */
 void flush_tlb_page(uintptr_t addr)
 {
@@ -214,6 +234,13 @@ void flush_tlb_page(uintptr_t addr)
 			 : "memory");
 }
 
+/**
+ * @brief Build boot mappings and enable the EL1 MMU and caches.
+ *
+ * @details Called once with the MMU off and physical symbol addresses. Maps RAM
+ * and devices in TTBR1, applies kernel segment permissions, and installs a
+ * temporary RAM identity map in TTBR0 for the transition to high addresses.
+ */
 void mmu_init(void)
 {
 	create_pgd_mapping(swapper_pg_dir, PHYS_OFFSET, PAGE_OFFSET, RAM_SIZE, PAGE_KERNEL);
@@ -265,7 +292,12 @@ void mmu_init(void)
 	__asm__ volatile("isb" : : : "memory");
 }
 
-/* Called at the high address, where symbols are virtual. */
+/**
+ * @brief Replace TTBR0 with an empty root and invalidate stale translations.
+ *
+ * @details Called at high virtual addresses after the MMU switch to remove the
+ * boot identity map; also used when switching away from a user address space.
+ */
 void cpu_uninstall_idmap(void)
 {
 	write_sysreg(__pa(reserved_pg_dir), ttbr0_el1);

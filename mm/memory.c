@@ -74,10 +74,10 @@ static pte_t *pte_offset_kernel(const pmd_t *pmd, uintptr_t addr)
 }
 
 /**
- * @brief Allocate an empty L1 root table.
+ * @brief Allocate a zeroed L1 root table.
  *
  * @param mm Address space that will own the root; not used yet.
- * @return Linear-map address of the root, or null on allocation failure.
+ * @return Kernel linear-map virtual address of the root, or null on failure.
  */
 pgd_t *pgd_alloc([[maybe_unused]] struct mm_struct *mm)
 {
@@ -90,7 +90,7 @@ pgd_t *pgd_alloc([[maybe_unused]] struct mm_struct *mm)
  * @details Mapped pages are not freed. The root must not be live in TTBR0.
  *
  * @param mm Address space that owns the root; not used yet.
- * @param pgd Root returned by pgd_alloc().
+ * @param pgd Kernel linear-map virtual address returned by pgd_alloc().
  */
 void pgd_free([[maybe_unused]] struct mm_struct *mm, pgd_t *pgd)
 {
@@ -113,8 +113,9 @@ void pgd_free([[maybe_unused]] struct mm_struct *mm, pgd_t *pgd)
  * @brief Walk to the leaf entry for @p addr, allocating missing L2/L3 tables.
  *
  * @param mm Address space to walk.
- * @param addr Virtual address to translate.
- * @return Pointer to the L3 entry, or null on allocation failure.
+ * @param addr User virtual address whose leaf entry is requested.
+ * @return Kernel linear-map virtual address of the L3 entry, or null on
+ * allocation failure.
  */
 pte_t *pte_alloc(struct mm_struct *mm, uintptr_t addr)
 {
@@ -128,11 +129,11 @@ pte_t *pte_alloc(struct mm_struct *mm, uintptr_t addr)
 }
 
 /**
- * @brief Invalidate a leaf entry and flush its TLB entry.
+ * @brief Clear a leaf entry and invalidate its local TLB translation.
  *
  * @param mm Address space that owns @p ptep; not used yet.
- * @param addr Virtual address mapped by @p ptep.
- * @param ptep Leaf entry to clear.
+ * @param addr User virtual address mapped by @p ptep.
+ * @param ptep Kernel linear-map virtual address of the leaf entry to clear.
  */
 void pte_clear([[maybe_unused]] struct mm_struct *mm, uintptr_t addr, pte_t *ptep)
 {
@@ -143,12 +144,14 @@ void pte_clear([[maybe_unused]] struct mm_struct *mm, uintptr_t addr, pte_t *pte
 /**
  * @brief Install a leaf entry and make it visible to the table walker.
  *
- * @details Break-before-make: a valid entry is cleared and flushed before it changes.
+ * @details Break-before-make: clear and flush an existing valid entry if the
+ * new descriptor differs.
  *
  * @param mm Address space that owns @p ptep.
- * @param addr Virtual address mapped by @p ptep.
- * @param ptep Leaf entry to write.
- * @param pte New descriptor.
+ * @param addr User virtual address mapped by @p ptep.
+ * @param ptep Kernel linear-map virtual address of the leaf entry to write.
+ * @param pte New descriptor, including the mapped page's physical address
+ * if valid.
  */
 void set_pte_at(struct mm_struct *mm, uintptr_t addr, pte_t *ptep, pte_t pte)
 {
@@ -163,6 +166,14 @@ void set_pte_at(struct mm_struct *mm, uintptr_t addr, pte_t *ptep, pte_t pte)
 			 : "memory");
 }
 
+/**
+ * @brief Switch the active user address space and flush the local TLB.
+ *
+ * @details Converts the root's kernel virtual address to the physical address
+ * required by TTBR0_EL1. TTBR1 is unchanged.
+ *
+ * @param mm Address space to activate, or null to install an empty root.
+ */
 void switch_mm(struct mm_struct *mm)
 {
 	if (!mm) {
@@ -187,6 +198,23 @@ static pte_t *pte_lookup(const struct mm_struct *mm, uintptr_t addr)
 	return pte_offset_kernel(pmd, addr);
 }
 
+/**
+ * @brief Map a user segment backed by newly allocated pages.
+ *
+ * @details Copies initial data into zeroed pages and synchronizes the
+ * instruction cache for EL0-executable pages. On failure, partial mappings
+ * and tables remain for the caller to free.
+ *
+ * @param mm Address space to populate.
+ * @param addr User virtual start address; need not be page-aligned.
+ * @param memsz In-memory size of the segment in bytes.
+ * @param source Kernel virtual address of the initial data, or null if @p filesz is zero.
+ * @param filesz Number of bytes to copy, at most @p memsz.
+ * @param prot Page attributes and access permissions.
+ * @retval 0 Success.
+ * @retval -ENOMEM A page or page table could not be allocated.
+ * @retval -EINVAL A target leaf entry is already populated.
+ */
 int map_user_segment(struct mm_struct *mm, uintptr_t addr, size_t memsz,
 		     const unsigned char *source, size_t filesz, pgprot_t prot)
 {
@@ -227,7 +255,14 @@ static void free_user_pages(struct mm_struct *mm, uintptr_t start, uintptr_t end
 	}
 }
 
-/* The failed image was never installed in TTBR0. */
+/**
+ * @brief Free a user image, its stack, and its page tables.
+ *
+ * @details Rolls back a failed load before its root is installed in TTBR0.
+ * Does not free @p mm itself.
+ *
+ * @param mm Address space containing the image and stack.
+ */
 void free_user_image(struct mm_struct *mm)
 {
 	free_user_pages(mm, APP_LOAD_ADDR, APP_LOAD_ADDR + APP_IMAGE_SIZE);
@@ -235,6 +270,20 @@ void free_user_image(struct mm_struct *mm)
 	pgd_free(mm, mm->pgd);
 }
 
+/**
+ * @brief Copy bytes from a user address space into a kernel buffer.
+ *
+ * @details Reads through the kernel linear map, so @p mm need not be active.
+ * A failed copy may leave @p dest partially filled.
+ *
+ * @param mm Address space to read from.
+ * @param dest Kernel virtual address of a buffer of at least @p length bytes.
+ * @param addr User virtual address of the first byte to read.
+ * @param length Number of bytes to copy.
+ * @retval true  All requested bytes were copied.
+ * @retval false The range is outside user space or a page lacks a valid,
+ * user-accessible mapping.
+ */
 bool read_user(const struct mm_struct *mm, void *dest, uintptr_t addr, size_t length)
 {
 	if (addr >= TASK_SIZE || length > TASK_SIZE - addr) {

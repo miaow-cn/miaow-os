@@ -19,7 +19,17 @@ static struct thread_stack stacks[APP_COUNT];
 static struct task_struct init_task;
 struct task_struct *current = &init_task;
 
+/**
+ * @brief Enter EL0 for the first time using the exception frame at SP.
+ */
 void ret_from_fork(void);
+
+/**
+ * @brief Save the outgoing EL1 context and resume the incoming one.
+ *
+ * @param prev Outgoing context to save.
+ * @param next Incoming context to restore.
+ */
 void cpu_switch_to(struct cpu_context *prev, const struct cpu_context *next);
 
 static void context_switch(struct task_struct *prev, struct task_struct *next)
@@ -30,7 +40,12 @@ static void context_switch(struct task_struct *prev, struct task_struct *next)
 	cpu_switch_to(&prev->thread.cpu_context, &next->thread.cpu_context);
 }
 
-/* T1 callers enter with IRQs masked. */
+/**
+ * @brief Select the next runnable task in round-robin order.
+ *
+ * @details Call with IRQs masked. Rearms the timer for a runnable app, even
+ * if it is already current. Falls back to the boot task if none are runnable.
+ */
 void schedule(void)
 {
 	struct task_struct *prev = current;
@@ -65,6 +80,15 @@ static long sys_log(struct task_struct *task, uintptr_t pointer, size_t length)
 	return (long)length;
 }
 
+/**
+ * @brief Dispatch an EL0 exception with IRQs masked.
+ *
+ * @details Timer IRQs may preempt the task. SVC results go in saved x0;
+ * an exit or unexpected synchronous exception makes the task unrunnable.
+ *
+ * @param regs Saved EL0 exception frame.
+ * @param irq Nonzero for an IRQ; zero for a synchronous exception.
+ */
 void trap(struct pt_regs *regs, uint64_t irq)
 {
 	struct task_struct *task = current;
@@ -143,6 +167,12 @@ static int init_app(struct task_struct *task, struct thread_stack *stack, const 
 	return 0;
 }
 
+/**
+ * @brief Load and schedule the embedded EL0 applications.
+ *
+ * @details Skips failed loads and panics if none succeed. Stops the timer
+ * and idles once no applications remain runnable. Never returns.
+ */
 [[noreturn]] void start_apps(void)
 {
 	const unsigned char *starts[] = {app0_start, app1_start, app2_start};

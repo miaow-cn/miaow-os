@@ -58,6 +58,20 @@ static bool valid_load(const struct elf64_phdr *p, size_t size)
 	return p->p_flags == PF_R || p->p_flags == (PF_R | PF_X) || p->p_flags == (PF_R | PF_W);
 }
 
+/**
+ * @brief Load the segments of a static AArch64 ELF64 executable.
+ *
+ * @details Maps loadable segments with their requested permissions and
+ * zero-filled tails. The caller must clean up any partial mappings on failure.
+ *
+ * @param mm Address space to populate.
+ * @param image ELF image to load.
+ * @param size Size of the ELF image in bytes.
+ * @param entry Output for the user virtual entry address, written on success.
+ * @retval 0 Success.
+ * @retval -EINVAL The image is invalid, unsupported, or overlaps a mapping.
+ * @retval -ENOMEM A page or page table could not be allocated.
+ */
 int load_user_elf(struct mm_struct *mm, const unsigned char *image, size_t size, uintptr_t *entry)
 {
 	static const unsigned char ident[] = {0x7f, 'E', 'L', 'F', 2, 1, 1};

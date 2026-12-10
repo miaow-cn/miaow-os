@@ -13,6 +13,11 @@
 
 static uint64_t quantum;
 
+/**
+ * @brief Enable the physical timer with a fresh scheduling quantum.
+ *
+ * @details Requires the quantum computed by timer_init().
+ */
 void timer_rearm(void)
 {
 	write_sysreg(quantum, cntp_tval_el0);
@@ -20,12 +25,20 @@ void timer_rearm(void)
 	__asm__ volatile("isb" : : : "memory");
 }
 
+/**
+ * @brief Disable the physical timer without changing its GIC configuration.
+ */
 void timer_stop(void)
 {
 	write_sysreg(0, cntp_ctl_el0);
 	__asm__ volatile("isb" : : : "memory");
 }
 
+/**
+ * @brief Route physical timer PPI 30 through GICv3 and arm the first tick.
+ *
+ * @details Derives a nominal 10 ms quantum from the counter frequency.
+ */
 void timer_init(void)
 {
 	GICD[0] = (1u << 4);
@@ -59,6 +72,15 @@ void timer_init(void)
 	timer_rearm();
 }
 
+/**
+ * @brief Acknowledge and handle a physical timer IRQ.
+ *
+ * @details Rearms the timer before issuing end-of-interrupt. Panics on an
+ * unexpected non-spurious interrupt ID.
+ *
+ * @retval true A timer IRQ was handled; the caller may schedule.
+ * @retval false The interrupt was spurious; no end-of-interrupt was issued.
+ */
 bool timer_interrupt(void)
 {
 	uint64_t interrupt = read_sysreg(icc_iar1_el1);

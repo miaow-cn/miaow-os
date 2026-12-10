@@ -12,6 +12,9 @@ static volatile uint64_t bss_probe;
 /* Stored from x0 by boot.S; QEMU passes the flattened device tree there at reset. */
 uintptr_t __fdt_pointer;
 
+/**
+ * @brief Mask exceptions, print EL1 fault registers, and halt without returning.
+ */
 [[noreturn]] void kernel_panic(void)
 {
 	__asm__ volatile("msr daifset, #15");
@@ -22,6 +25,11 @@ uintptr_t __fdt_pointer;
 	}
 }
 
+/**
+ * @brief Initialize memory and launch applications after the MMU switch.
+ *
+ * @details Entered from boot assembly, with BSS cleared and the EL1 exception vectors installed.
+ */
 [[noreturn]] void start_kernel(void)
 {
 	uintptr_t stack;
