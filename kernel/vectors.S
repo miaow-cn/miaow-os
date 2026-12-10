@@ -61,10 +61,10 @@ el0_irq:
 dispatch:
 	mov x0, sp
 	bl trap
-	add sp, sp, #S_FRAME_SIZE
 .global ret_to_user
+.type ret_to_user, %function
 ret_to_user:
-	mov x30, x0
+	mov x30, sp
 	ldr x9, [x30, #S_SP]
 	msr sp_el0, x9
 	ldr x9, [x30, #S_PC]
@@ -87,5 +87,33 @@ ret_to_user:
 	ldp x26, x27, [x30, #208]
 	ldp x28, x29, [x30, #224]
 	ldr x30, [x30, #240]
+	add sp, sp, #S_FRAME_SIZE
 	eret
+.size ret_to_user, . - ret_to_user
+
+.global ret_from_fork
+.type ret_from_fork, %function
+ret_from_fork:
+	b ret_to_user
+.size ret_from_fork, . - ret_from_fork
+
+.global cpu_switch_to
+.type cpu_switch_to, %function
+cpu_switch_to:
+	.irp reg,19,20,21,22,23,24,25,26,27,28
+	str x\reg, [x0, #(8 * (\reg - 19))]
+	.endr
+	mov x2, sp
+	str x29, [x0, #CPU_FP]
+	str x2, [x0, #CPU_SP]
+	str x30, [x0, #CPU_PC]
+	.irp reg,19,20,21,22,23,24,25,26,27,28
+	ldr x\reg, [x1, #(8 * (\reg - 19))]
+	.endr
+	ldr x29, [x1, #CPU_FP]
+	ldr x2, [x1, #CPU_SP]
+	ldr x30, [x1, #CPU_PC]
+	mov sp, x2
+	ret
+.size cpu_switch_to, . - cpu_switch_to
 .section .note.GNU-stack, "", %progbits

@@ -165,6 +165,10 @@ void set_pte_at(struct mm_struct *mm, uintptr_t addr, pte_t *ptep, pte_t pte)
 
 void switch_mm(struct mm_struct *mm)
 {
+	if (!mm) {
+		cpu_uninstall_idmap();
+		return;
+	}
 	write_sysreg(__pa(mm->pgd), ttbr0_el1);
 	__asm__ volatile("isb" : : : "memory");
 	flush_tlb_all();

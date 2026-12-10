@@ -23,7 +23,8 @@ The raw image enters at EL1 at physical `0x40080000`. Other entry levels are dia
 | --- | --- | --- |
 | RAM | `0x40000000`, 128 MiB | `0xffffffc000000000` (linear map) |
 | Kernel image | Loaded at `0x40080000` | Linked at `0xffffffc000080000` |
-| Kernel stack | 16 KiB after kernel BSS | Linear map |
+| Boot/idle stack | 16 KiB after kernel BSS | Linear map |
+| App kernel stacks | 16 KiB per app in kernel BSS | Linear map |
 | App pages | Allocated from the buddy allocator | Linear map |
 | PL011 | `0x09000000` | `0xffffff8009000000` |
 | GICv3 distributor | `0x08000000` | `0xffffff8008000000` |
@@ -104,12 +105,12 @@ The memory fixture exercises a live leaf replacement with break-before-make and 
 1. [boot.S](../kernel/boot.S) masks exceptions, selects the EL1 stack, turns off MMU/caches, and clears BSS at physical addresses. It then calls `mmu_init()`, jumps to the high kernel mapping, installs the 2 KiB-aligned vector table, and removes the identity map. Instruction and data caches are enabled.
 2. [main.c](../kernel/main.c) initializes the allocators. [task.c](../kernel/task.c) loads each ELF into its own address space with a zeroed stack and initializes EL0t state. A failed load frees its mappings and skips that app.
 3. [timer.c](../kernel/timer.c) initializes the GICv3 distributor, wakes the redistributor, enables Group 1 timer PPI 30, and enables the system-register CPU interface. `CNTFRQ_EL0 / 100` supplies a nominal 10 ms quantum.
-4. `ret_to_user()` in [vectors.S](../kernel/vectors.S) enters or resumes EL0 using `ERET`. On `SVC` or IRQ the vectors save the integer registers, `SP_EL0`, `ELR_EL1` and `SPSR_EL1` before calling C.
-5. `trap()` handles a syscall or acknowledges the timer. Scheduling selects a runnable task, switches TTBR0 and flushes the TLB. `ERET` restores that task's registers, PC and flags and resumes EL0 with IRQ enabled.
+4. `schedule()` selects a runnable task. `context_switch()` updates `current` and switches TTBR0 if the address space changes. `cpu_switch_to()` saves EL1 callee-saved registers, SP and the return address, then restores the next task's kernel context. A new app starts at `ret_from_fork`; a suspended app resumes in its own kernel call chain.
+5. `ret_to_user` in [vectors.S](../kernel/vectors.S) restores `pt_regs` from the current task's EL1 stack and executes `ERET`. On `SVC` or IRQ, the vectors save the EL0 integer registers, `SP_EL0`, `ELR_EL1`, and `SPSR_EL1` on that same stack.
 
-One EL1 stack is sufficient because handlers do not block and IRQ stays masked throughout kernel execution. Polling UART writes make each bounded log operation serial, but also delay preemption while the kernel runs. This is not hard real-time scheduling. Logging itself does not yield; timer IRQ, exit and fault can switch tasks.
+IRQs stay masked in EL1. Timer scheduling happens after IRQ handling completes; there is no arbitrary EL1 preemption. Logging does not yield, and polling UART writes can delay preemption. Wait queues and dynamic task creation are not implemented.
 
-A task that exits or faults is no longer runnable. If one remains it keeps running; if none remain, the timer is disabled and the kernel prints `ALL APPS DONE` and idles. A task fault reports ESR/FAR/ELR; a kernel exception reports the same and halts. QEMU must be stopped separately. FAR is meaningful only for aborts.
+A task that exits or faults is no longer runnable. If one remains it keeps running; if none remain, scheduling restores the boot/idle task and empty TTBR0. The idle path stops the timer and prints `ALL APPS DONE`. A task fault reports ESR/FAR/ELR; a kernel exception reports the same and halts. QEMU must be stopped separately. FAR is meaningful only for aborts.
 
 ## System Calls
 

@@ -15,33 +15,33 @@
 extern const unsigned char app0_start[], app0_end[], app1_start[], app1_end[], app2_start[], app2_end[];
 
 static struct task_struct tasks[APP_COUNT];
-static unsigned current;
+static struct thread_stack stacks[APP_COUNT];
+static struct task_struct init_task;
+struct task_struct *current = &init_task;
 
-static void task_prefix(void)
+void ret_from_fork(void);
+void cpu_switch_to(struct cpu_context *prev, const struct cpu_context *next);
+
+static void context_switch(struct task_struct *prev, struct task_struct *next)
 {
-	char prefix[] = "[app 0] ";
-
-	prefix[5] = (char)('0' + current);
-	uart_puts(prefix);
+	if (prev->mm != next->mm)
+		switch_mm(next->mm);
+	current = next;
+	cpu_switch_to(&prev->thread.cpu_context, &next->thread.cpu_context);
 }
 
-static struct pt_regs *schedule(void)
+/* T1 callers enter with IRQs masked. */
+void schedule(void)
 {
-	int next = next_runnable(tasks, current);
-	if (next >= 0) {
-		current = (unsigned)next;
-		switch_mm(tasks[current].mm);
+	struct task_struct *prev = current;
+	unsigned index = prev == &init_task ? APP_COUNT - 1 : (unsigned)(prev - tasks);
+	int selected = next_runnable(tasks, index);
+	struct task_struct *next = selected < 0 ? &init_task : &tasks[selected];
+
+	if (next->mm)
 		timer_rearm();
-		return &tasks[next].regs;
-	}
-	timer_stop();
-	if (read_sysreg(cntp_ctl_el0) & 1) {
-		kernel_panic();
-	}
-	printk("ALL APPS DONE\n");
-	for (;;) {
-		__asm__ volatile("wfi");
-	}
+	if (next != prev)
+		context_switch(prev, next);
 }
 
 static long sys_log(struct task_struct *task, uintptr_t pointer, size_t length)
@@ -56,56 +56,59 @@ static long sys_log(struct task_struct *task, uintptr_t pointer, size_t length)
 	if (!read_user(task->mm, buffer, pointer, length)) {
 		return -EFAULT;
 	}
-	task_prefix();
+	char prefix[] = "[app 0] ";
+	prefix[5] = (char)('0' + (task - tasks));
+	uart_puts(prefix);
 	for (size_t i = 0; i < length; i++) {
 		uart_putc(buffer[i]);
 	}
 	return (long)length;
 }
 
-struct pt_regs *trap(struct pt_regs *regs, uint64_t irq)
+void trap(struct pt_regs *regs, uint64_t irq)
 {
-	struct task_struct *task = &tasks[current];
+	struct task_struct *task = current;
+	unsigned index = (unsigned)(task - tasks);
+
 	if ((regs->pstate & 0x1f) || !(read_sysreg(daif) & 0x80) || regs->sp < task->stack_bottom ||
 	    regs->sp > task->stack_top || (regs->sp & 15)) {
 		kernel_panic();
 	}
-	task->regs = *regs;
 	if (!task->observed) {
-		printk("[app %u] TRAP origin=%016lx handler=%016lx\n", current, regs->pstate & 0x1f,
+		printk("[app %u] TRAP origin=%016lx handler=%016lx\n", index, regs->pstate & 0x1f,
 		       read_sysreg(CurrentEL) >> 2);
 		task->observed = true;
 	}
 	if (irq) {
-		if (!timer_interrupt()) {
-			return &task->regs;
-		}
-		return schedule();
+		if (timer_interrupt())
+			schedule();
+		return;
 	}
 	uint64_t syndrome = read_sysreg(esr_el1);
 	if ((syndrome >> 26) != 0x15 || (syndrome & 0xffff)) {
-		printk("[app %u] FAULT ESR=%016lx FAR=%016lx ELR=%016lx\n", current, syndrome, read_sysreg(far_el1),
+		printk("[app %u] FAULT ESR=%016lx FAR=%016lx ELR=%016lx\n", index, syndrome, read_sysreg(far_el1),
 		       regs->pc);
 		task->runnable = false;
-		return schedule();
+		schedule();
+		kernel_panic();
 	}
 	switch (regs->regs[8]) {
 	case __NR_log:
-		task->regs.regs[0] = sys_log(task, regs->regs[0], regs->regs[1]);
+		regs->regs[0] = sys_log(task, regs->regs[0], regs->regs[1]);
 		break;
 	case __NR_exit:
 		task->exit_code = (long)regs->regs[0];
-		printk("[app %u] EXIT status=%ld\n", current, regs->regs[0]);
+		printk("[app %u] EXIT status=%ld\n", index, task->exit_code);
 		task->runnable = false;
-		return schedule();
+		schedule();
+		kernel_panic();
 	default:
-		task->regs.regs[0] = (uint64_t)-ENOSYS;
+		regs->regs[0] = (uint64_t)-ENOSYS;
 		break;
 	}
-	return &task->regs;
 }
 
-static int init_app(struct task_struct *task, const unsigned char *image, size_t size)
+static int init_app(struct task_struct *task, struct thread_stack *stack, const unsigned char *image, size_t size)
 {
 	struct mm_struct *mm = kzalloc(sizeof(*mm));
 	if (!mm) {
@@ -129,11 +132,13 @@ static int init_app(struct task_struct *task, const unsigned char *image, size_t
 	}
 
 	task->mm = mm;
+	task->stack = stack;
 	task->stack_top = STACK_TOP;
 	task->stack_bottom = STACK_TOP - APP_STACK_SIZE;
-	task->regs.pc = entry;
-	task->regs.sp = STACK_TOP;
-	task->regs.pstate = 0x340;
+	struct pt_regs *regs = task_pt_regs(task);
+	*regs = (struct pt_regs){ .pc = entry, .sp = STACK_TOP, .pstate = 0x340 };
+	task->thread.cpu_context.sp = (uintptr_t)regs;
+	task->thread.cpu_context.pc = (uintptr_t)ret_from_fork;
 	task->runnable = true;
 	return 0;
 }
@@ -142,25 +147,28 @@ static int init_app(struct task_struct *task, const unsigned char *image, size_t
 {
 	const unsigned char *starts[] = {app0_start, app1_start, app2_start};
 	const unsigned char *ends[] = {app0_end, app1_end, app2_end};
-	int first = -1;
+	bool loaded = false;
 	for (unsigned i = 0; i < APP_COUNT; i++) {
 		struct task_struct *task = &tasks[i];
-		int result = init_app(task, starts[i], (uintptr_t)ends[i] - (uintptr_t)starts[i]);
+		int result = init_app(task, &stacks[i], starts[i], (uintptr_t)ends[i] - (uintptr_t)starts[i]);
 		if (result) {
 			printk("LOAD FAILED app=%u error=%d\n", i, result);
 			continue;
 		}
-		if (first < 0) {
-			first = (int)i;
-		}
+		loaded = true;
 		printk("LOADED app=%u image=%016lx stack=%016lx copy=OK\n", i, (uintptr_t)APP_LOAD_ADDR, task->stack_top);
 	}
-	if (first < 0) {
+	if (!loaded) {
 		printk("PANIC: no loadable apps\n");
 		kernel_panic();
 	}
-	current = (unsigned)first;
 	timer_init();
-	switch_mm(tasks[current].mm);
-	ret_to_user(&tasks[current].regs);
+	schedule();
+	timer_stop();
+	if (read_sysreg(cntp_ctl_el0) & 1)
+		kernel_panic();
+	printk("ALL APPS DONE\n");
+	for (;;) {
+		__asm__ volatile("wfi");
+	}
 }

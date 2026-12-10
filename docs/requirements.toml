@@ -110,6 +110,16 @@ acceptance = [
 ]
 
 [[requirements]]
+id = "REQ-SCHED-002"
+title = "Switch resumable kernel contexts"
+statement = "The scheduler shall suspend and resume tasks on separate EL1 stacks."
+status = "implemented"
+acceptance = [
+    "Two tasks that call schedule() in EL1 resume at their own call sites with their stack locals and AArch64 callee-saved registers intact.",
+    "New user tasks enter EL0 from their initial register frame; later exceptions save and restore the frame on the same task's EL1 stack.",
+]
+
+[[requirements]]
 id = "REQ-SYS-001"
 title = "Provide bounded logging and exit system calls"
 statement = "EL0 applications shall request serial logging and termination through an SVC-based EL1 system-call interface."

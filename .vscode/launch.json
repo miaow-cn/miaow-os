@@ -20,6 +20,11 @@
                                         "description": "Stop at the physical kernel entry point",
                                         "text": "-break-insert -t *0x40080000",
                                         "ignoreFailures": false
+                                },
+                                {
+                                        "description": "Load symbol relocation script for MMU transition",
+                                        "text": "source ${workspaceFolder}/tools/gdb_symbols.py",
+                                        "ignoreFailures": false
                                 }
                         ],
                         "setupCommands": [

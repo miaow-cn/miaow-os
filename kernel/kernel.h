@@ -37,8 +37,6 @@ void uart_putc(char character);
 void uart_puts(const char *text);
 [[noreturn]] void kernel_panic(void);
 [[noreturn]] void start_kernel(void);
-struct pt_regs;
-[[noreturn]] void ret_to_user(struct pt_regs *regs);
 [[noreturn]] void start_apps(void);
 void timer_init(void);
 void timer_rearm(void);

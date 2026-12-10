@@ -97,7 +97,15 @@ def kernel_tables(root):
 
 
 def set_task_register(identifier, register, contents):
-    gdb.execute(f"set var tasks[{identifier}].regs.regs[{register}] = {contents}")
+    gdb.execute(f"set var tasks[{identifier}].stack->regs.regs[{register}] = {contents}")
+
+
+def current_app():
+    return value("(current - &tasks[0])")
+
+
+def check_kernel_frame(identifier, register):
+    assert value(register) == value(f"&tasks[{identifier}].stack->regs")
 
 
 def stop_at(symbol, before_mmu=False):
@@ -246,7 +254,7 @@ def elf_pages(identifier):
 
 def check_elf_pages(identifier, mappings):
     entry, pages = elf_pages(identifier)
-    assert value(f"tasks[{identifier}].regs.pc") == entry
+    assert value(f"tasks[{identifier}].stack->regs.pc") == entry
     for address, (flags, data) in pages.items():
         descriptor = mappings[address]
         assert descriptor & ~ADDRESS == (NORMAL | USER | PXN |
@@ -379,10 +387,10 @@ def address_spaces():
     for tick in range(9):
         stop_at("trap")
         assert value("$x1") == 1
-        assert value("current") == tick % 3
+        assert current_app() == tick % 3
         stop_at("ret_to_user")
         selected = (tick + 1) % 3
-        assert value("current") == selected
+        assert current_app() == selected
         assert value("$TTBR0_EL1") == roots[selected]
         assert value("$TTBR1_EL1") == kernel_root
         check_tlbi(events, tick + 1)
@@ -441,12 +449,17 @@ def allocation_failure(number):
 
 def preempt():
     counts = [0, 0, 0]
+    stop_at("ret_from_fork")
+    assert current_app() == 0
+    check_kernel_frame(0, "$sp")
+    assert len({value(f"tasks[{app}].stack") for app in range(3)}) == 3
     for tick in range(9):
         stop_at("trap")
         assert value("$x1") == 1
         assert value("$cpsr") & 0x8f == 0x85
-        identifier = value("current")
+        identifier = current_app()
         assert identifier == tick % 3
+        check_kernel_frame(identifier, "$x0")
         frame = gdb.parse_and_eval("*(struct pt_regs *)$x0")
         task = gdb.parse_and_eval(f"tasks[{identifier}]")
         assert APP_LOAD_ADDR <= int(frame["pc"]) < APP_LOAD_ADDR + PAGE_SIZE
@@ -459,8 +472,8 @@ def preempt():
         counts[identifier] = progress
         stop_at("ret_to_user")
         selected = (identifier + 1) % 3
-        assert value("current") == selected
-        assert value("$x0") == value(f"&tasks[{selected}].regs")
+        assert current_app() == selected
+        check_kernel_frame(selected, "$sp")
         print(f"GDB TICK app={identifier} progress={progress:016x} context=OK")
     print("GDB PREEMPT OK")
 
@@ -469,11 +482,11 @@ def survivor():
     repeats = 0
     for _ in range(30):
         stop_at("trap")
-        before = value("current")
+        before = current_app()
         stop_at("ret_to_user")
-        after = value("current")
+        after = current_app()
         assert value(f"tasks[{after}].runnable")
-        assert value("$x0") == value(f"&tasks[{after}].regs")
+        check_kernel_frame(after, "$sp")
         print(f"GDB SWITCH {before} -> {after}")
         if not value("tasks[0].runnable") and not value("tasks[1].runnable"):
             assert after == 2

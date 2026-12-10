@@ -344,7 +344,7 @@ class KernelTests(unittest.TestCase):
                     for index in (1, 2):
                         self.assertIn(f"[app {index}] EXIT status=0\n", output)
 
-    @verifies("REQ-SCHED-001", "REQ-EXC-001", "REQ-PRINT-001", "REQ-MM-004", "REQ-MM-007")
+    @verifies("REQ-SCHED-001", "REQ-SCHED-002", "REQ-EXC-001", "REQ-PRINT-001", "REQ-MM-004", "REQ-MM-007")
     def test_preempts_without_syscalls(self):
         with tempfile.TemporaryDirectory() as directory:
             build(directory, *(f"APP{index}=tests/fixtures/spin.S" for index in range(3)))
@@ -482,13 +482,13 @@ class KernelTests(unittest.TestCase):
             root = Path(directory)
             image = root / "kernel.bin"
             original = image.read_bytes()
-            for name in ("memory", "fault", "timer"):
+            for name in ("memory", "fault", "timer", "context"):
                 self.assertFalse((root / f"{name}_test.bin").exists())
             objects = [path for name in ("kernel", "lib", "mm")
                        for path in (root / name).rglob("*.obj")]
             self.assertTrue(objects)
             before = {path: (path.stat().st_mtime_ns, path.read_bytes()) for path in objects}
-            for name in ("memory", "fault", "timer"):
+            for name in ("memory", "fault", "timer", "context"):
                 build(directory, target=f"{name}_test_image")
                 self.assertTrue((root / f"{name}_test.bin").is_file())
             self.assertEqual(image.read_bytes(), original)
@@ -587,6 +587,14 @@ class KernelTests(unittest.TestCase):
         survivor = switches.index(("2", "2"))
         self.assertTrue(all(pair == ("2", "2") for pair in switches[survivor:]))
         self.assertNotIn("ALL APPS DONE", output)
+
+    @verifies("REQ-SCHED-002")
+    def test_kernel_contexts_resume_after_schedule(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build(directory, target="context_test_image")
+            output = emulate(Path(directory) / "context_test.bin", "ALL APPS DONE\n")
+        self.assertIn("KERNEL CONTEXTS OK\n", output)
+        self.assertNotIn("PANIC", output)
 
     @verifies("REQ-LIB-001")
     def test_memory_primitives_on_host(self):

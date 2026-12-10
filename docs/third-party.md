@@ -5,6 +5,10 @@
 
 One entry per imported component, as required by [development.md](development.md#licensing).
 
+## ARM64 Task Switch Reference (No Imported Code)
+
+- [vectors.S](../kernel/vectors.S) and [task.c](../kernel/task.c) use `cpu_switch_to` and `ret_from_fork` as design references from Linux v3.7 (`29594404d7fe73cd80eaa4ee8c43dcc53970c60e`), `arch/arm64/kernel/entry.S` (GPL-2.0-only). The project uses direct context pointers, individual register accesses, and a user-only first-run entry. No upstream implementation is imported; the saved registers follow AAPCS64.
+
 ## MMU Design References (No Imported Code)
 
 - Scope: [mmu.c](../mm/mmu.c), [boot.S](../kernel/boot.S), [linker.ld.S](../kernel/linker.ld.S), and [memory.h](../include/miaow/memory.h).
