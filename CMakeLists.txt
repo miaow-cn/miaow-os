@@ -6,6 +6,7 @@ cmake_minimum_required(VERSION 3.21)
 if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/aarch64.cmake")
 endif()
+include(cmake/build-output.cmake)
 
 project(miaow-os LANGUAGES C ASM)
 

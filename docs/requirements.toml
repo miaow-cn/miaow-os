@@ -61,6 +61,16 @@ acceptance = [
 ]
 
 [[requirements]]
+id = "REQ-BUILD-002"
+title = "Print Linux Kbuild-style build output"
+statement = "The default build shall print one Kbuild-style line per build step instead of CMake progress messages."
+status = "implemented"
+acceptance = [
+    "Each step prints `  TAG     path` with TAG CC, AS, LDS, LD, or OBJCOPY and the object or artifact path; no other lines appear on success.",
+    "Compiler and linker diagnostics remain visible.",
+]
+
+[[requirements]]
 id = "REQ-BOOT-001"
 title = "Boot the learning kernel on Cortex-A710"
 statement = "The kernel shall boot on a single QEMU virt Cortex-A710 CPU with GICv3 and run at EL1."

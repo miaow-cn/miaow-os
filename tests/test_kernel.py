@@ -32,8 +32,9 @@ QEMU = [
 
 
 def build(directory, *options, target="kernel_image"):
+    """Configure and build; return the build step output."""
     for command in (
-        ["cmake", "-S", str(ROOT), "-B", str(directory), "-G", "Ninja",
+        ["cmake", "-S", str(ROOT), "-B", str(directory),
          *(f"-D{option}" for option in options)],
         ["cmake", "--build", str(directory), "--parallel", "2", "--target", target],
     ):
@@ -43,6 +44,7 @@ def build(directory, *options, target="kernel_image"):
         )
         if result.returncode:
             raise AssertionError(result.stdout)
+    return result.stdout
 
 
 def host(name, *sources):
@@ -468,7 +470,7 @@ class KernelTests(unittest.TestCase):
                              extra=("-machine", "virtualization=on"))
         self.assertNotIn("BOOT OK", output)
 
-    @verifies("REQ-BUILD-001")
+    @verifies("REQ-BUILD-001", "REQ-BUILD-002")
     def test_rejects_unsupported_app_sections(self):
         for case in range(3, 7):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
@@ -501,6 +503,22 @@ class KernelTests(unittest.TestCase):
             output = emulate(image, "ALL APPS DONE\n")
         self.assertNotIn("PANIC", output)
         self.assertNotIn("FAULT", output)
+
+    @verifies("REQ-BUILD-002")
+    def test_kbuild_style_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lines = build(directory).splitlines()
+            source = Path(directory) / "app.c"
+            source.write_text("int app_main(void) { return 0; }\n")
+            rebuild = build(directory, f"APP0={source}").splitlines()
+        for line in lines + rebuild:
+            self.assertRegex(line, r"^  (CC|AS|LDS|LD|OBJCOPY) +\S+$")
+        for line in ("  LDS     kernel/linker.ld", "  AS      kernel/boot.o",
+                     "  CC      kernel/main.o", "  LD      apps/0.elf",
+                     "  LD      kernel.elf", "  OBJCOPY kernel.bin"):
+            self.assertIn(line, lines)
+        self.assertEqual(rebuild[-2:], ["  LD      kernel.elf", "  OBJCOPY kernel.bin"])
+        self.assertIn("  CC      app.o", rebuild)
 
     @verifies("REQ-BUILD-001")
     def test_repackages_changed_app(self):
