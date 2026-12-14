@@ -2,8 +2,6 @@
 
 An operating-system learning project targeting QEMU AArch64. Development is incremental and requirement-driven with AI agents. The target is Cortex-A710 (Armv9-A) with GICv3 on QEMU, using one CPU, 128 MiB RAM, and a headless serial console.
 
-**Current state:** a bootable EL1 kernel with three isolated EL0 address spaces, GICv3 timer preemption, and logging/exit system calls. A memblock-style allocator, buddy allocator, and kmalloc manage physical memory. The kernel uses high mappings, instruction/data caches, and a full TLB flush when switching applications. Address-space teardown and demand paging are not implemented yet.
-
 See [Architecture](docs/architecture.md) for the execution path, address map, ABI, and a short source-reading order.
 
 ## Quick Start

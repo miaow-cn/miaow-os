@@ -9,6 +9,7 @@
 
 #include <miaow/mm.h>
 #include <miaow/pgtable.h>
+#include <miaow/slab.h>
 
 /**
  * @brief Allocate one zeroed page from the buddy allocator.
@@ -256,18 +257,19 @@ static void free_user_pages(struct mm_struct *mm, uintptr_t start, uintptr_t end
 }
 
 /**
- * @brief Free a user image, its stack, and its page tables.
+ * @brief Free a user address space and its backing pages.
  *
- * @details Rolls back a failed load before its root is installed in TTBR0.
- * Does not free @p mm itself.
+ * @details The root must never have been installed, or must be inactive
+ * with its translations already invalidated.
  *
  * @param mm Address space containing the image and stack.
  */
-void free_user_image(struct mm_struct *mm)
+void free_user_mm(struct mm_struct *mm)
 {
 	free_user_pages(mm, APP_LOAD_ADDR, APP_LOAD_ADDR + APP_IMAGE_SIZE);
 	free_user_pages(mm, STACK_TOP - APP_STACK_SIZE, STACK_TOP);
 	pgd_free(mm, mm->pgd);
+	kfree(mm);
 }
 
 /**

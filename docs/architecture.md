@@ -110,7 +110,9 @@ The memory fixture exercises a live leaf replacement with break-before-make and 
 
 IRQs stay masked in EL1. Timer scheduling happens after IRQ handling completes; there is no arbitrary EL1 preemption. Logging does not yield, and polling UART writes can delay preemption. Wait queues and dynamic task creation are not implemented.
 
-A task that exits or faults is no longer runnable. If one remains it keeps running; if none remain, scheduling restores the boot/idle task and empty TTBR0. The idle path stops the timer and prints `ALL APPS DONE`. A task fault reports ESR/FAR/ELR; a kernel exception reports the same and halts. QEMU must be stopped separately. FAR is meaningful only for aborts.
+Exit and fatal EL0 faults both enter `do_exit()`. `exit_mm()` detaches the address space, installs the empty TTBR0 root, and completes local TLB invalidation before releasing user pages, page tables, and `mm_struct` (`REQ-VM-002`). Failed loads use the same teardown for roots that were never active. The static EL1 stack remains in use until `schedule()` switches away.
+
+The saved user SP is not a kernel pointer; a fault from an invalid user stack access stops only that app. A task fault reports ESR/FAR/ELR; a kernel exception reports the same and halts. FAR is meaningful only for aborts. When no apps remain, the idle task stops the timer and prints `ALL APPS DONE`; QEMU must be stopped separately.
 
 ## System Calls
 
@@ -127,7 +129,7 @@ Logs accept up to 256 bytes from readable pages in the caller's address space. A
 
 ## Limits and Evidence
 
-Pages are allocated eagerly and are not reclaimed on exit. There are no VMAs, demand faults, safe user-copy fixups, ASIDs, or memory system calls yet; only trusted apps are supported. All code is compiled with `-mgeneral-regs-only`; floating point, SIMD and SVE contexts are unsupported.
+User pages are allocated eagerly. There are no VMAs, demand faults, safe user-copy fixups, ASIDs, or memory system calls yet; only trusted apps are supported. All code is compiled with `-mgeneral-regs-only`; floating point, SIMD and SVE contexts are unsupported.
 
 [test_kernel.py](../tests/test_kernel.py) builds real fixtures and captures bounded QEMU serial output. GDB walks all user tables, compares image bytes and zeroed stacks, checks distinct physical pages and unchanged kernel tables, and traces TTBR0 and TLB maintenance over nine switches. Real EL0 probes test other apps' physical pages and the former slots; logging the same VA in each app returns its own data. Other checks cover preemption, permissions, syscall errors, allocation failures, linker rejection, and repackaging. Test-only code stays in `tests/`; separate test images reuse production objects.
 

@@ -332,7 +332,7 @@ class KernelTests(unittest.TestCase):
                     for index in (1, 2):
                         self.assertIn(f"[app {index}] EXIT status=0\n", output)
 
-    @verifies("REQ-VM-001", "REQ-APP-001")
+    @verifies("REQ-VM-001", "REQ-VM-002", "REQ-APP-001")
     def test_address_space_allocation_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             build(directory)
@@ -392,6 +392,24 @@ class KernelTests(unittest.TestCase):
         self.assertNotIn("FAULT", output)
         for index in range(3):
             self.assertIn(f"[app {index}] EXIT status=0", output)
+
+    @verifies("REQ-VM-002", "REQ-EXC-001")
+    def test_reclaims_address_spaces_on_exit_and_fault(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build(directory, "APP0=tests/fixtures/static_app.c", "APP1=tests/fixtures/bad_stack.S")
+            output, observations = debug(Path(directory) / "kernel.bin", "address_space_exit")
+        self.assertIn("GDB VM RECLAIM OK", observations)
+        self.assertNotIn("PANIC", output)
+        self.assertIn("[app 0] Static storage OK\n", output)
+        self.assertIn("[app 0] EXIT status=0\n", output)
+        fault = re.search(r"\[app 1\] FAULT ESR=([0-9a-f]{16}) FAR=0000000000001000", output)
+        self.assertIsNotNone(fault, output)
+        self.assertEqual(int(fault.group(1), 16) >> 26, 0x24)
+        self.assertNotIn("[app 1] EXIT", output)
+        survivor = "[app 2] checksum result=510000000"
+        self.assertIn(survivor, output)
+        self.assertLess(fault.start(), output.index(survivor))
+        self.assertIn("[app 2] EXIT status=0\n", output)
 
     @verifies("REQ-EXC-001", "REQ-PRINT-001")
     def test_kernel_fault_halts(self):

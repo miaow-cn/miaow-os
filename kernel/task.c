@@ -80,6 +80,23 @@ static long sys_log(struct task_struct *task, uintptr_t pointer, size_t length)
 	return (long)length;
 }
 
+static void exit_mm(void)
+{
+	struct mm_struct *mm = current->mm;
+
+	current->mm = nullptr;
+	switch_mm(nullptr);
+	free_user_mm(mm);
+}
+
+[[noreturn]] static void do_exit(void)
+{
+	current->runnable = false;
+	exit_mm();
+	schedule();
+	kernel_panic();
+}
+
 /**
  * @brief Dispatch an EL0 exception with IRQs masked.
  *
@@ -94,8 +111,7 @@ void trap(struct pt_regs *regs, uint64_t irq)
 	struct task_struct *task = current;
 	unsigned index = (unsigned)(task - tasks);
 
-	if ((regs->pstate & 0x1f) || !(read_sysreg(daif) & 0x80) || regs->sp < task->stack_bottom ||
-	    regs->sp > task->stack_top || (regs->sp & 15)) {
+	if ((regs->pstate & 0x1f) || !(read_sysreg(daif) & 0x80)) {
 		kernel_panic();
 	}
 	if (!task->observed) {
@@ -112,9 +128,7 @@ void trap(struct pt_regs *regs, uint64_t irq)
 	if ((syndrome >> 26) != 0x15 || (syndrome & 0xffff)) {
 		printk("[app %u] FAULT ESR=%016lx FAR=%016lx ELR=%016lx\n", index, syndrome, read_sysreg(far_el1),
 		       regs->pc);
-		task->runnable = false;
-		schedule();
-		kernel_panic();
+		do_exit();
 	}
 	switch (regs->regs[8]) {
 	case __NR_log:
@@ -123,9 +137,7 @@ void trap(struct pt_regs *regs, uint64_t irq)
 	case __NR_exit:
 		task->exit_code = (long)regs->regs[0];
 		printk("[app %u] EXIT status=%ld\n", index, task->exit_code);
-		task->runnable = false;
-		schedule();
-		kernel_panic();
+		do_exit();
 	default:
 		regs->regs[0] = (uint64_t)-ENOSYS;
 		break;
@@ -150,15 +162,12 @@ static int init_app(struct task_struct *task, struct thread_stack *stack, const 
 		result = map_user_segment(mm, STACK_TOP - APP_STACK_SIZE, APP_STACK_SIZE, nullptr, 0, PAGE_SHARED);
 	}
 	if (result) {
-		free_user_image(mm);
-		kfree(mm);
+		free_user_mm(mm);
 		return result;
 	}
 
 	task->mm = mm;
 	task->stack = stack;
-	task->stack_top = STACK_TOP;
-	task->stack_bottom = STACK_TOP - APP_STACK_SIZE;
 	struct pt_regs *regs = task_pt_regs(task);
 	*regs = (struct pt_regs){ .pc = entry, .sp = STACK_TOP, .pstate = 0x340 };
 	task->thread.cpu_context.sp = (uintptr_t)regs;
@@ -186,7 +195,7 @@ static int init_app(struct task_struct *task, struct thread_stack *stack, const 
 			continue;
 		}
 		loaded = true;
-		printk("LOADED app=%u image=%016lx stack=%016lx copy=OK\n", i, (uintptr_t)APP_LOAD_ADDR, task->stack_top);
+		printk("LOADED app=%u image=%016lx stack=%016lx copy=OK\n", i, (uintptr_t)APP_LOAD_ADDR, (uintptr_t)STACK_TOP);
 	}
 	if (!loaded) {
 		printk("PANIC: no loadable apps\n");

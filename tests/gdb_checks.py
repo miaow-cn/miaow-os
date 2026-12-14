@@ -346,7 +346,7 @@ def address_spaces():
     tables = []
 
     for identifier in range(3):
-        assert value(f"tasks[{identifier}].stack_top") == STACK_TOP
+        assert value(f"tasks[{identifier}].stack->regs.sp") == STACK_TOP
         task_tables, mappings = user_mappings(identifier)
         tables.extend(task_tables)
         pages = check_elf_pages(identifier, mappings)
@@ -430,11 +430,12 @@ def cross_task():
     print("GDB CROSS TASK OK")
 
 
+def free_pages():
+    return sum(value(f"free_area[{order}].nr_free") << order for order in range(11))
+
+
 def allocation_failure(number):
     stop_at("start_apps")
-    def free_pages():
-        return sum(value(f"free_area[{order}].nr_free") << order for order in range(11))
-
     baseline = free_pages()
     for _ in range(number):
         stop_at("alloc_pages")
@@ -444,7 +445,48 @@ def allocation_failure(number):
     assert not value("tasks[0].mm")
     assert not value("tasks[0].runnable")
     stop_at("timer_stop")
+    assert free_pages() == baseline
     print(f"GDB ALLOCATION FAILURE {number} OK")
+
+
+def address_space_exit():
+    stop_at("start_apps")
+    baseline = free_pages()
+    empty_root = value("$TTBR0_EL1")
+    stop_at("ret_to_user")
+    events = [[] for _ in range(3)]
+
+    class ExitTrace(gdb.Breakpoint):
+        def __init__(self, address, operation):
+            super().__init__(f"*{address}", type=gdb.BP_HARDWARE_BREAKPOINT, internal=True)
+            self.operation = operation
+
+        def stop(self):
+            events[current_app()].append((self.operation, value("$TTBR0_EL1"), value("current->mm")))
+            return False
+
+    panic = gdb.Breakpoint(f"*{value('&kernel_panic')}", type=gdb.BP_HARDWARE_BREAKPOINT)
+    probes = [ExitTrace(value("&__free_pages"), "free")]
+    for symbol in ("cpu_uninstall_idmap", "flush_tlb_all"):
+        for instruction in instructions(symbol):
+            operation = instruction["asm"]
+            if operation.split()[0] in ("dsb", "isb", "tlbi"):
+                probes.append(ExitTrace(instruction["addr"], operation))
+    stop_at("timer_stop")
+    for probe in [panic, *probes]:
+        probe.delete()
+
+    for trace in events:
+        releases = [index for index, (operation, _, _) in enumerate(trace) if operation == "free"]
+        assert releases, trace
+        first = releases[0]
+        assert trace[first - 4:first] == [
+            (operation, empty_root, 0) for operation in ("dsb ishst", "tlbi vmalle1", "dsb ish", "isb")
+        ], trace
+        assert all(trace[index][1:] == (empty_root, 0) for index in releases), trace
+    assert value("$TTBR0_EL1") == empty_root
+    assert free_pages() == baseline, (free_pages(), baseline)
+    print("GDB VM RECLAIM OK")
 
 
 def preempt():
@@ -461,10 +503,9 @@ def preempt():
         assert identifier == tick % 3
         check_kernel_frame(identifier, "$x0")
         frame = gdb.parse_and_eval("*(struct pt_regs *)$x0")
-        task = gdb.parse_and_eval(f"tasks[{identifier}]")
         assert APP_LOAD_ADDR <= int(frame["pc"]) < APP_LOAD_ADDR + PAGE_SIZE
         assert int(frame["pstate"]) & 0xf000008f == 0x60000000
-        assert int(frame["sp"]) == int(task["stack_top"]) - 16
+        assert int(frame["sp"]) == STACK_TOP - 16
         for register in range(1, 31):
             assert int(frame["regs"][register]) == 100 + register, register
         progress = int(frame["regs"][0])

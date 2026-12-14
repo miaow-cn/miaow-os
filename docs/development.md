@@ -13,8 +13,8 @@ Supreme rule: Keep all descriptions/comments/statements/requirements/commitmessa
 | --- | --- |
 | `id` | Unique `REQ-AREA-NNN`; uppercase alphanumeric area starting with a letter, three digits |
 | `title` | Nonblank short label |
-| `statement` | Nonblank observable behavior, normally "The ... shall ..." |
-| `acceptance` | Nonempty list of nonblank, measurable criteria |
+| `statement` | Nonblank observable behavior, normally "The ... shall ..."  |
+| `acceptance` | Nonempty list of nonblank, measurable criteria.  Required behavior only, no incidental demo behavior |
 | `status` | `planned`, `implemented`, or `retired` |
 
 Add requirements before implementation: `planned` until code and acceptance tests exist, then `implemented`, then run the gate. IDs are permanent — keep retired entries, never renumber/reuse; use Git history, not a change log. Evolving a contract updates its entry; distinct behavior gets a new ID; bug fixes reuse the original requirement. Traceability is one-way: tests name the requirements they verify. 

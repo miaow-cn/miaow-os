@@ -65,7 +65,7 @@ void pte_clear(struct mm_struct *mm, uintptr_t addr, pte_t *ptep);
 void switch_mm(struct mm_struct *mm);
 int map_user_segment(struct mm_struct *mm, uintptr_t addr, size_t memsz,
 		     const unsigned char *source, size_t filesz, pgprot_t prot);
-void free_user_image(struct mm_struct *mm);
+void free_user_mm(struct mm_struct *mm);
 bool read_user(const struct mm_struct *mm, void *dest, uintptr_t addr, size_t length);
 
 #endif /* _PGTABLE_H */

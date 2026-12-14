@@ -29,8 +29,6 @@ struct task_struct {
 	struct thread_stack *stack;
 	struct thread_struct thread;
 	struct mm_struct *mm;
-	uintptr_t stack_bottom;
-	uintptr_t stack_top;
 	bool runnable;
 	bool observed;
 	long exit_code;

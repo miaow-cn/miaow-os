@@ -88,7 +88,7 @@ statement = "The kernel shall load and run three independent EL0 demos."
 status = "implemented"
 acceptance = [
     "Load embedded AArch64 ELF64 ET_EXEC segments with their file contents, zero-filled tails, and permissions; start at e_entry with a zeroed 16 KiB stack ending at 0x8000000000.",
-    "Each initial context uses EL0t and a 16-byte-aligned stack; saved stack pointers stay within that stack.",
+    "Each initial context uses EL0t and a 16-byte-aligned stack; the demos' saved stack pointers stay within that stack.",
     "The sequence, primes, and checksum demos report their correct results and exit; returning from app_main invokes exit.",
     "Initialized and zero-initialized globals are usable from EL0.",
     "Reject malformed or unsupported ELFs and roll back failed loads without stopping other demos.",
@@ -268,4 +268,14 @@ acceptance = [
     "The same image and stack virtual addresses map to separate physical pages for each application.",
     "Each task switch uses its own page table without stale translations; kernel mappings stay unchanged.",
     "Applications cannot access another application's memory.",
+]
+
+[[requirements]]
+id = "REQ-VM-002"
+title = "Reclaim terminated application address spaces"
+statement = "The kernel shall reclaim an application's address space when it exits or takes a fatal EL0 fault."
+status = "implemented"
+acceptance = [
+    "Detach the address space and finish invalidating its translations before freeing its pages and tables; surviving applications retain their mappings.",
+    "After the final application terminates, TTBR0 uses the reserved empty root and the free-page count returns to its pre-load baseline.",
 ]
